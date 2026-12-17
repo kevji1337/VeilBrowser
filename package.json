@@ -1,0 +1,72 @@
+{
+  "name": "veil-browser",
+  "version": "1.0.0",
+  "description": "Open-source local antidetect browser profile manager (Chromium/Patchright + Camoufox/Firefox)",
+  "main": "./out/main/index.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kevji1337/VeilBrowser.git"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "pack:win": "npm run build && node scripts/pack-win.js",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "tsc -p tsconfig.test.json && node --test out/test/tests/*.test.js"
+  },
+  "build": {
+    "appId": "com.kevji1337.veilbrowser",
+    "productName": "VeilBrowser",
+    "asar": false,
+    "npmRebuild": false,
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "signAndEditExecutable": false
+    }
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "adm-zip": "^0.6.1",
+    "camoufox-js": "^0.14.0",
+    "fingerprint-generator": "^3.0.0",
+    "lucide-react": "^1.94.0",
+    "patchright": "^1.66.0",
+    "playwright-core": "^1.62.1",
+    "socks": "^2.8.11",
+    "socks-proxy-agent": "^10.1.0",
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/adm-zip": "^0.5.8",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

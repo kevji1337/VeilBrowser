@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "composite": false,
+    "module": "CommonJS",
+    "moduleResolution": "Bundler",
+    "noEmit": false,
+    "outDir": "./out/test",
+    "rootDir": "."
+  },
+  "include": [
+    "src/core/**/*",
+    "src/db/**/*",
+    "src/engines/**/*",
+    "src/runner/**/*",
+    "src/shared/**/*",
+    "tests/**/*"
+  ]
+}
