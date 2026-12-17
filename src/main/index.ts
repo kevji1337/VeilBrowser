@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
@@ -21,13 +22,29 @@ let isQuitting = false;
 const TRAY_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAQklEQVR42mNgGMbgPxL+TwyG6sGngZGBgWEU0BqM4qENqG7Ag4GBgYGBgZGBgYERk2FkYGBgZGBgYGSgIQAAAQ4C7hB5V48AAAAASUVORK5CYII=';
 
+function loadAppIcon(): Electron.NativeImage {
+  const candidates = [
+    path.join(__dirname, '../../public/avatar.png'),
+    path.join(__dirname, '../renderer/avatar.png'),
+    path.resolve(process.cwd(), 'public', 'avatar.png'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      const img = nativeImage.createFromPath(p);
+      if (!img.isEmpty()) return img;
+    }
+  }
+  return nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
-    minWidth: 1024,
-    minHeight: 680,
+    minWidth: 960,
+    minHeight: 600,
     title: 'VeilBrowser — Antidetect Profile Manager',
+    icon: loadAppIcon(),
     backgroundColor: '#09090b',
     autoHideMenuBar: true,
     webPreferences: {
@@ -56,7 +73,7 @@ function createWindow(): void {
 }
 
 function setupTray(pm: ProcessManager): void {
-  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  const icon = loadAppIcon().resize({ width: 16, height: 16 });
   tray = new Tray(icon);
   tray.setToolTip('VeilBrowser — Антидетект-профили');
 

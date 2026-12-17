@@ -13,3 +13,31 @@ body {
 input, textarea, pre, code {
   user-select: text;
 }
+
+/* Native <dialog> modal styling (Modern Web Guidance) */
+dialog.veil-dialog {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  max-width: calc(100vw - 2rem);
+  max-height: min(88dvh, 800px);
+  overflow: visible;
+}
+
+dialog.veil-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.veil-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.veil-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

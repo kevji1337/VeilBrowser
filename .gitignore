@@ -4,4 +4,3 @@ dist/
 data/
 .env
 *.log
-AGENTS.md

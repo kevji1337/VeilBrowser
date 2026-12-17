@@ -1,4 +1,8 @@
-# VeilBrowser
+<p align="center">
+  <img src="public/avatar.png" width="112" height="112" alt="VeilBrowser Logo" style="border-radius: 24px;" />
+</p>
+
+<h1 align="center">VeilBrowser</h1>
 
 <p align="center">
   <strong>Open-source, 100% local antidetect browser profile manager for Windows</strong><br/>

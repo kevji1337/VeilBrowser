@@ -12,7 +12,6 @@ import {
   Square,
   Trash2,
   Upload,
-  X,
 } from 'lucide-react';
 import type {
   AccountStatus,
@@ -25,7 +24,7 @@ import type {
   ProxyRecord,
   Tag,
 } from '@shared/types';
-import { CustomCheckbox, CustomSelect, ToggleSwitch } from './ui';
+import { ConfirmDialog, CustomCheckbox, CustomSelect, ModalDialog, ToggleSwitch } from './ui';
 
 interface Props {
   profiles: ProfileRecord[];
@@ -61,6 +60,12 @@ export function ProfilesView({
     name: '',
     content: '',
   });
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    description?: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   // Single create/edit form state
   const [fName, setFName] = useState('');
@@ -217,19 +222,36 @@ export function ProfilesView({
   const handleBulkAction = async (action: 'start' | 'stop' | 'delete') => {
     const ids = Array.from(selectedIds);
     if (!ids.length) return;
-    if (action === 'delete' && !window.confirm(`Удалить выбранные профили (${ids.length})?`)) return;
 
-    for (const id of ids) {
-      try {
-        if (action === 'start') await window.antyApi.profiles.start(id, { headless: false });
-        if (action === 'stop') await window.antyApi.profiles.stop(id);
-        if (action === 'delete') await window.antyApi.profiles.delete(id);
-      } catch (err: any) {
-        onNotify(err?.message || 'Ошибка массового действия', 'err');
+    const runAction = async () => {
+      for (const id of ids) {
+        try {
+          if (action === 'start') await window.antyApi.profiles.start(id, { headless: false });
+          if (action === 'stop') await window.antyApi.profiles.stop(id);
+          if (action === 'delete') await window.antyApi.profiles.delete(id);
+        } catch (err: any) {
+          onNotify(err?.message || 'Ошибка массового действия', 'err');
+        }
       }
+      setSelectedIds(new Set());
+      onRefresh();
+    };
+
+    if (action === 'delete') {
+      setConfirmState({
+        open: true,
+        title: `Удалить выбранные профили (${ids.length})?`,
+        description: 'Файлы сессий, cookies, локальное хранилище и отпечатки этих профилей будут удалены с диска без возможности восстановления.',
+        onConfirm: async () => {
+          await runAction();
+          setConfirmState(null);
+          onNotify(`Удалено профилей: ${ids.length}`);
+        },
+      });
+      return;
     }
-    setSelectedIds(new Set());
-    onRefresh();
+
+    await runAction();
   };
 
   const openLogs = async (p: ProfileRecord) => {
@@ -537,16 +559,25 @@ export function ProfilesView({
                           <Download className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={async () => {
-                            if (!window.confirm(`Удалить профиль "${p.name}"?`)) return;
-                            try {
-                              await window.antyApi.profiles.delete(p.id);
-                              onNotify(`Профиль "${p.name}" удалён`);
-                              onRefresh();
-                            } catch (err: any) {
-                              onNotify(err?.message || 'Ошибка удаления', 'err');
-                            }
-                          }}
+                          onClick={() =>
+                            setConfirmState({
+                              open: true,
+                              title: `Удалить профиль «${p.name}»?`,
+                              description:
+                                'Все cookies, логины, локальные данные браузера и цифровой отпечаток этого профиля будут удалены безвозвратно.',
+                              onConfirm: async () => {
+                                try {
+                                  await window.antyApi.profiles.delete(p.id);
+                                  onNotify(`Профиль «${p.name}» удалён`);
+                                  onRefresh();
+                                } catch (err: any) {
+                                  onNotify(err?.message || 'Ошибка удаления', 'err');
+                                } finally {
+                                  setConfirmState(null);
+                                }
+                              },
+                            })
+                          }
                           className="p-1.5 rounded-md hover:bg-red-500/15 text-zinc-400 hover:text-red-400 cursor-pointer"
                           title="Удалить"
                         >
@@ -562,411 +593,395 @@ export function ProfilesView({
         )}
       </div>
 
-      {/* Create / Edit Profile Modal */}
-      {editModal.open && (
-        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <form
-            onSubmit={saveProfile}
-            className="w-full max-w-xl rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl p-5 space-y-4 max-h-[92vh] overflow-y-auto"
-          >
+      {/* Create / Edit Profile Modal (native <dialog> with sticky header & footer) */}
+      <ModalDialog
+        open={editModal.open}
+        onClose={() => setEditModal({ open: false })}
+        title={editModal.profile ? 'Редактировать профиль' : 'Новый профиль'}
+        maxWidthClass="w-[600px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setEditModal({ open: false })}
+              className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm text-zinc-200 transition-colors cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              form="veil-profile-form"
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white shadow-lg shadow-indigo-600/20 transition-colors cursor-pointer"
+            >
+              Сохранить
+            </button>
+          </>
+        }
+      >
+        <form id="veil-profile-form" onSubmit={saveProfile} className="grid grid-cols-2 gap-3">
+          <div className="col-span-2">
+            <label className="block text-xs text-zinc-400 mb-1">Название профиля</label>
+            <input
+              required
+              autoFocus
+              value={fName}
+              onChange={(e) => setFName(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">Движок браузера</label>
+            <CustomSelect
+              value={fEngine}
+              onChange={(val) => {
+                const next = val as BrowserEngine;
+                setFEngine(next);
+                rollFingerprint(next, fOs);
+              }}
+              options={[
+                { value: 'chromium', label: 'Chromium', sublabel: 'расширения, CDP', color: '#38bdf8' },
+                { value: 'camoufox', label: 'Camoufox', sublabel: 'Firefox C++', color: '#fb923c' },
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">ОС отпечатка</label>
+            <CustomSelect
+              value={fOs}
+              onChange={(val) => {
+                const next = val as OsType;
+                setFOs(next);
+                rollFingerprint(fEngine, next);
+              }}
+              options={[
+                { value: 'windows', label: 'Windows' },
+                { value: 'macos', label: 'macOS' },
+                { value: 'linux', label: 'Linux' },
+              ]}
+            />
+          </div>
+
+          {/* Fingerprint generator card */}
+          <div className="col-span-2 rounded-xl bg-zinc-950/90 border border-zinc-800 p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">
-                {editModal.profile ? 'Редактировать профиль' : 'Новый профиль'}
-              </h2>
+              <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-300">
+                <Fingerprint className="w-4 h-4" />
+                Цифровой отпечаток (фиксируется за профилем)
+              </span>
               <button
                 type="button"
-                onClick={() => setEditModal({ open: false })}
-                className="text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                disabled={fpLoading}
+                onClick={() => rollFingerprint(fEngine, fOs)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/35 text-xs font-medium text-indigo-200 transition-colors cursor-pointer disabled:opacity-50"
               >
-                <X className="w-5 h-5" />
+                <Dices className="w-3.5 h-3.5" />
+                {fpLoading ? 'Генерация...' : 'Новый отпечаток'}
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2">
-                <label className="block text-xs text-zinc-400 mb-1">Название профиля</label>
-                <input
-                  required
-                  value={fName}
-                  onChange={(e) => setFName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Движок браузера</label>
-                <CustomSelect
-                  value={fEngine}
-                  onChange={(val) => {
-                    const next = val as BrowserEngine;
-                    setFEngine(next);
-                    rollFingerprint(next, fOs);
-                  }}
-                  options={[
-                    { value: 'chromium', label: 'Chromium', sublabel: 'расширения, CDP', color: '#38bdf8' },
-                    { value: 'camoufox', label: 'Camoufox', sublabel: 'Firefox C++', color: '#fb923c' },
-                  ]}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">ОС отпечатка</label>
-                <CustomSelect
-                  value={fOs}
-                  onChange={(val) => {
-                    const next = val as OsType;
-                    setFOs(next);
-                    rollFingerprint(fEngine, next);
-                  }}
-                  options={[
-                    { value: 'windows', label: 'Windows' },
-                    { value: 'macos', label: 'macOS' },
-                    { value: 'linux', label: 'Linux' },
-                  ]}
-                />
-              </div>
-
-              {/* Fingerprint generator card */}
-              <div className="col-span-2 rounded-xl bg-zinc-950/90 border border-zinc-800 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-300">
-                    <Fingerprint className="w-4 h-4" />
-                    Цифровой отпечаток (фиксируется за профилем)
-                  </span>
-                  <button
-                    type="button"
-                    disabled={fpLoading}
-                    onClick={() => rollFingerprint(fEngine, fOs)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/35 text-xs font-medium text-indigo-200 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <Dices className="w-3.5 h-3.5" />
-                    {fpLoading ? 'Генерация...' : 'Новый отпечаток'}
-                  </button>
+            {fFingerprintSummary ? (
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
+                  <div className="text-zinc-500">Экран</div>
+                  <div className="font-mono text-zinc-200 mt-0.5">{fFingerprintSummary.screen}</div>
                 </div>
-
-                {fFingerprintSummary ? (
-                  <div className="grid grid-cols-3 gap-2 text-[11px]">
-                    <div className="p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
-                      <div className="text-zinc-500">Экран</div>
-                      <div className="font-mono text-zinc-200 mt-0.5">{fFingerprintSummary.screen}</div>
-                    </div>
-                    <div className="p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
-                      <div className="text-zinc-500">Железо</div>
-                      <div className="font-mono text-zinc-200 mt-0.5">
-                        {fFingerprintSummary.cpu} ядер / {fFingerprintSummary.ram} ГБ ОЗУ
-                      </div>
-                    </div>
-                    <div className="p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
-                      <div className="text-zinc-500">Canvas / Audio Seed</div>
-                      <div className="font-mono text-emerald-300 mt-0.5">
-                        #{fFingerprintSummary.noiseSeed}
-                      </div>
-                    </div>
-                    <div className="col-span-3 p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
-                      <div className="text-zinc-500">Видеокарта (WebGL GPU)</div>
-                      <div className="font-mono text-sky-300 mt-0.5 break-all">
-                        {fFingerprintSummary.gpuRenderer}
-                      </div>
-                    </div>
-                    <div className="col-span-3 p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
-                      <div className="text-zinc-500">User-Agent ({fFingerprintSummary.platform})</div>
-                      <div className="font-mono text-zinc-300 mt-0.5 break-all leading-relaxed">
-                        {fFingerprintSummary.userAgent}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-xs text-zinc-500">Нажми «Новый отпечаток», чтобы сгенерировать</div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Прокси</label>
-                <CustomSelect
-                  value={fProxyId}
-                  onChange={setFProxyId}
-                  options={[
-                    { value: '', label: 'Без прокси' },
-                    ...proxies.map((px) => ({
-                      value: px.id,
-                      label: `${px.protocol.toUpperCase()} ${px.host}:${px.port}`,
-                      sublabel: px.lastCountry || undefined,
-                      color: px.status === 'ok' ? '#10b981' : px.status === 'dead' ? '#ef4444' : '#71717a',
-                    })),
-                  ]}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Политика гео</label>
-                <CustomSelect
-                  value={fGeoPolicy}
-                  onChange={(v) => setFGeoPolicy(v as GeoPolicy)}
-                  options={[
-                    { value: 'strict_country', label: 'Строго 1 страна' },
-                    { value: 'follow_ip', label: 'Следовать за IP' },
-                    { value: 'pinned', label: 'Закрепить гео' },
-                  ]}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Статус аккаунта</label>
-                <CustomSelect
-                  value={fStatusId}
-                  onChange={setFStatusId}
-                  options={[
-                    { value: '', label: 'Без статуса', color: '#71717a' },
-                    ...statuses.map((s) => ({
-                      value: String(s.id),
-                      label: s.name,
-                      color: s.color,
-                    })),
-                  ]}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Стартовая страница</label>
-                <input
-                  value={fStartUrl}
-                  onChange={(e) => setFStartUrl(e.target.value)}
-                  placeholder="https://browserleaks.com/ip"
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              {tags.length > 0 && (
-                <div className="col-span-2">
-                  <label className="block text-xs text-zinc-400 mb-1">Теги</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {tags.map((t) => {
-                      const active = fTagIds.includes(t.id);
-                      return (
-                        <button
-                          type="button"
-                          key={t.id}
-                          onClick={() =>
-                            setFTagIds((prev) =>
-                              active ? prev.filter((x) => x !== t.id) : [...prev, t.id]
-                            )
-                          }
-                          className={`px-2.5 py-1 rounded-lg text-xs border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-indigo-600/30 border-indigo-500 text-indigo-200'
-                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
-                          }`}
-                        >
-                          {t.name}
-                        </button>
-                      );
-                    })}
+                <div className="p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
+                  <div className="text-zinc-500">Железо</div>
+                  <div className="font-mono text-zinc-200 mt-0.5">
+                    {fFingerprintSummary.cpu} ядер / {fFingerprintSummary.ram} ГБ ОЗУ
                   </div>
                 </div>
-              )}
-
-              {fEngine === 'chromium' && extensions.length > 0 && (
-                <div className="col-span-2">
-                  <label className="block text-xs text-zinc-400 mb-1">Расширения Chromium</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {extensions.map((ext) => {
-                      const active = ext.enabledForAll || fExtIds.includes(ext.id);
-                      return (
-                        <button
-                          type="button"
-                          key={ext.id}
-                          disabled={ext.enabledForAll}
-                          onClick={() =>
-                            setFExtIds((prev) =>
-                              prev.includes(ext.id)
-                                ? prev.filter((x) => x !== ext.id)
-                                : [...prev, ext.id]
-                            )
-                          }
-                          className={`px-2.5 py-1 rounded-lg text-xs border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-emerald-600/25 border-emerald-500/50 text-emerald-200'
-                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
-                          }`}
-                        >
-                          {ext.name} {ext.enabledForAll ? '(глобально)' : ''}
-                        </button>
-                      );
-                    })}
+                <div className="p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
+                  <div className="text-zinc-500">Canvas / Audio Seed</div>
+                  <div className="font-mono text-emerald-300 mt-0.5">
+                    #{fFingerprintSummary.noiseSeed}
                   </div>
                 </div>
-              )}
+                <div className="col-span-3 p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
+                  <div className="text-zinc-500">Видеокарта (WebGL GPU)</div>
+                  <div className="font-mono text-sky-300 mt-0.5 break-all">
+                    {fFingerprintSummary.gpuRenderer}
+                  </div>
+                </div>
+                <div className="col-span-3 p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80">
+                  <div className="text-zinc-500">User-Agent ({fFingerprintSummary.platform})</div>
+                  <div className="font-mono text-zinc-300 mt-0.5 break-all leading-relaxed">
+                    {fFingerprintSummary.userAgent}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-zinc-500">Нажми «Новый отпечаток», чтобы сгенерировать</div>
+            )}
+          </div>
 
-              <div className="col-span-2">
-                <label className="block text-xs text-zinc-400 mb-1">Заметки</label>
-                <textarea
-                  rows={2}
-                  value={fNotes}
-                  onChange={(e) => setFNotes(e.target.value)}
-                  placeholder="Логин, почта, комментарии..."
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
-                />
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">Прокси</label>
+            <CustomSelect
+              value={fProxyId}
+              onChange={setFProxyId}
+              options={[
+                { value: '', label: 'Без прокси' },
+                ...proxies.map((px) => ({
+                  value: px.id,
+                  label: `${px.protocol.toUpperCase()} ${px.host}:${px.port}`,
+                  sublabel: px.lastCountry || undefined,
+                  color: px.status === 'ok' ? '#10b981' : px.status === 'dead' ? '#ef4444' : '#71717a',
+                })),
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">Политика гео</label>
+            <CustomSelect
+              value={fGeoPolicy}
+              onChange={(v) => setFGeoPolicy(v as GeoPolicy)}
+              options={[
+                { value: 'strict_country', label: 'Строго 1 страна' },
+                { value: 'follow_ip', label: 'Следовать за IP' },
+                { value: 'pinned', label: 'Закрепить гео' },
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">Статус аккаунта</label>
+            <CustomSelect
+              value={fStatusId}
+              onChange={setFStatusId}
+              options={[
+                { value: '', label: 'Без статуса', color: '#71717a' },
+                ...statuses.map((s) => ({
+                  value: String(s.id),
+                  label: s.name,
+                  color: s.color,
+                })),
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">Стартовая страница</label>
+            <input
+              value={fStartUrl}
+              onChange={(e) => setFStartUrl(e.target.value)}
+              placeholder="По умолчанию новая вкладка"
+              className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+
+          {tags.length > 0 && (
+            <div className="col-span-2">
+              <label className="block text-xs text-zinc-400 mb-1">Теги</label>
+              <div className="flex flex-wrap gap-1.5">
+                {tags.map((t) => {
+                  const active = fTagIds.includes(t.id);
+                  return (
+                    <button
+                      type="button"
+                      key={t.id}
+                      onClick={() =>
+                        setFTagIds((prev) =>
+                          active ? prev.filter((x) => x !== t.id) : [...prev, t.id]
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-indigo-600/30 border-indigo-500 text-indigo-200'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                      }`}
+                    >
+                      {t.name}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+          )}
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditModal({ open: false })}
-                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
-              >
-                Сохранить
-              </button>
+          {fEngine === 'chromium' && extensions.length > 0 && (
+            <div className="col-span-2">
+              <label className="block text-xs text-zinc-400 mb-1">Расширения Chromium</label>
+              <div className="flex flex-wrap gap-1.5">
+                {extensions.map((ext) => {
+                  const active = ext.enabledForAll || fExtIds.includes(ext.id);
+                  return (
+                    <button
+                      type="button"
+                      key={ext.id}
+                      disabled={ext.enabledForAll}
+                      onClick={() =>
+                        setFExtIds((prev) =>
+                          prev.includes(ext.id)
+                            ? prev.filter((x) => x !== ext.id)
+                            : [...prev, ext.id]
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600/25 border-emerald-500/50 text-emerald-200'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                      }`}
+                    >
+                      {ext.name} {ext.enabledForAll ? '(глобально)' : ''}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </form>
-        </div>
-      )}
+          )}
+
+          <div className="col-span-2">
+            <label className="block text-xs text-zinc-400 mb-1">Заметки</label>
+            <textarea
+              rows={2}
+              value={fNotes}
+              onChange={(e) => setFNotes(e.target.value)}
+              placeholder="Логин, почта, комментарии..."
+              className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Bulk Create Modal */}
-      {bulkOpen && (
-        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <form
-            onSubmit={submitBulkCreate}
-            className="w-full max-w-md rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Массовое создание профилей</h2>
-              <button
-                type="button"
-                onClick={() => setBulkOpen(false)}
-                className="text-zinc-400 hover:text-zinc-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Префикс имени</label>
-                <input
-                  required
-                  value={bPrefix}
-                  onChange={(e) => setBPrefix(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Количество (1–200)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={bCount}
-                  onChange={(e) => setBCount(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Движок</label>
-                <CustomSelect
-                  value={bEngine}
-                  onChange={(v) => setBEngine(v as BrowserEngine)}
-                  options={[
-                    { value: 'chromium', label: 'Chromium', color: '#38bdf8' },
-                    { value: 'camoufox', label: 'Camoufox (FF)', color: '#fb923c' },
-                  ]}
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">ОС отпечатка</label>
-                <CustomSelect
-                  value={bOs}
-                  onChange={(v) => setBOs(v as OsType)}
-                  options={[
-                    { value: 'windows', label: 'Windows' },
-                    { value: 'macos', label: 'macOS' },
-                    { value: 'linux', label: 'Linux' },
-                  ]}
-                />
-              </div>
-            </div>
-
-            <div className="pt-1">
-              <ToggleSwitch
-                checked={bAssignProxies}
-                onChange={setBAssignProxies}
-                label="Автоматически раздать свободные прокси из пула"
+      <ModalDialog
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        title="Массовое создание профилей"
+        maxWidthClass="w-[460px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setBulkOpen(false)}
+              className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              form="veil-bulk-form"
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
+            >
+              Создать {bCount} шт.
+            </button>
+          </>
+        }
+      >
+        <form id="veil-bulk-form" onSubmit={submitBulkCreate} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Префикс имени</label>
+              <input
+                required
+                autoFocus
+                value={bPrefix}
+                onChange={(e) => setBPrefix(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
               />
             </div>
-
-            {tags.length > 0 && (
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Присвоить теги</label>
-                <div className="flex flex-wrap gap-1.5">
-                  {tags.map((t) => {
-                    const active = bTagIds.includes(t.id);
-                    return (
-                      <button
-                        type="button"
-                        key={t.id}
-                        onClick={() =>
-                          setBTagIds((prev) =>
-                            active ? prev.filter((x) => x !== t.id) : [...prev, t.id]
-                          )
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-xs border cursor-pointer ${
-                          active
-                            ? 'bg-indigo-600/30 border-indigo-500 text-indigo-200'
-                            : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                        }`}
-                      >
-                        {t.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setBulkOpen(false)}
-                className="px-4 py-2 rounded-lg bg-zinc-800 text-sm cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
-              >
-                Создать {bCount} шт.
-              </button>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Количество (1–200)</label>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                value={bCount}
+                onChange={(e) => setBCount(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-indigo-500"
+              />
             </div>
-          </form>
-        </div>
-      )}
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Движок</label>
+              <CustomSelect
+                value={bEngine}
+                onChange={(v) => setBEngine(v as BrowserEngine)}
+                options={[
+                  { value: 'chromium', label: 'Chromium', color: '#38bdf8' },
+                  { value: 'camoufox', label: 'Camoufox (FF)', color: '#fb923c' },
+                ]}
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">ОС отпечатка</label>
+              <CustomSelect
+                value={bOs}
+                onChange={(v) => setBOs(v as OsType)}
+                options={[
+                  { value: 'windows', label: 'Windows' },
+                  { value: 'macos', label: 'macOS' },
+                  { value: 'linux', label: 'Linux' },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="pt-1">
+            <ToggleSwitch
+              checked={bAssignProxies}
+              onChange={setBAssignProxies}
+              label="Автоматически раздать свободные прокси из пула"
+            />
+          </div>
+
+          {tags.length > 0 && (
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Присвоить теги</label>
+              <div className="flex flex-wrap gap-1.5">
+                {tags.map((t) => {
+                  const active = bTagIds.includes(t.id);
+                  return (
+                    <button
+                      type="button"
+                      key={t.id}
+                      onClick={() =>
+                        setBTagIds((prev) =>
+                          active ? prev.filter((x) => x !== t.id) : [...prev, t.id]
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs border cursor-pointer ${
+                        active
+                          ? 'bg-indigo-600/30 border-indigo-500 text-indigo-200'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      {t.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </form>
+      </ModalDialog>
 
       {/* Logs Modal */}
-      {logModal.open && (
-        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Лог профиля: {logModal.name}</h2>
-              <button
-                onClick={() => setLogModal({ open: false, name: '', content: '' })}
-                className="text-zinc-400 hover:text-zinc-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <pre className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-300 max-h-96 overflow-auto whitespace-pre-wrap">
-              {logModal.content}
-            </pre>
-          </div>
-        </div>
-      )}
+      <ModalDialog
+        open={logModal.open}
+        onClose={() => setLogModal({ open: false, name: '', content: '' })}
+        title={`Лог профиля: ${logModal.name}`}
+        maxWidthClass="w-[680px]"
+      >
+        <pre className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-300 whitespace-pre-wrap">
+          {logModal.content}
+        </pre>
+      </ModalDialog>
+
+      {/* Custom Dark Delete Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(confirmState?.open)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description}
+        confirmLabel="Удалить"
+        onCancel={() => setConfirmState(null)}
+        onConfirm={async () => {
+          if (confirmState) await confirmState.onConfirm();
+        }}
+      />
     </div>
   );
 }

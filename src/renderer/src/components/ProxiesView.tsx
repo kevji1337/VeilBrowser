@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Activity, Globe, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Activity, Globe, Plus, Trash2, Upload } from 'lucide-react';
 import type { ProxyProtocol, ProxyRecord, ProxyRotationMode } from '@shared/types';
-import { CustomSelect } from './ui';
+import { CustomSelect, ModalDialog } from './ui';
 
 interface Props {
   proxies: ProxyRecord[];
@@ -180,83 +180,73 @@ export function ProxiesView({ proxies, onRefresh, onNotify }: Props) {
       </div>
 
       {/* Bulk import modal */}
-      {bulkOpen && (
-        <div className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <form
-            onSubmit={handleBulkImport}
-            className="w-full max-w-lg rounded-2xl bg-zinc-900 border border-zinc-800 p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Массовый импорт прокси</h2>
-              <button
-                type="button"
-                onClick={() => setBulkOpen(false)}
-                className="text-zinc-400 hover:text-zinc-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">
-                  Протокол по умолчанию
-                </label>
-                <CustomSelect
-                  value={bulkProto}
-                  onChange={(v) => setBulkProto(v as ProxyProtocol)}
-                  options={[
-                    { value: 'http', label: 'HTTP / HTTPS' },
-                    { value: 'socks5', label: 'SOCKS5' },
-                  ]}
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Режим ротации</label>
-                <CustomSelect
-                  value={bulkRotation}
-                  onChange={(v) => setBulkRotation(v as ProxyRotationMode)}
-                  options={[
-                    { value: 'sticky', label: 'Sticky (постоянный IP)' },
-                    { value: 'rotating', label: 'Rotating (ротация IP)' },
-                  ]}
-                />
-              </div>
-            </div>
-
+      <ModalDialog
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        title="Массовый импорт прокси"
+        maxWidthClass="w-[520px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setBulkOpen(false)}
+              className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              form="veil-proxy-bulk-form"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Импортировать
+            </button>
+          </>
+        }
+      >
+        <form id="veil-proxy-bulk-form" onSubmit={handleBulkImport} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">
-                Список прокси (по одному на строку)
-              </label>
-              <textarea
-                required
-                rows={7}
-                value={bulkText}
-                onChange={(e) => setBulkText(e.target.value)}
-                placeholder={`http://user:pass@1.2.3.4:8080\nsocks5://user:pass@5.6.7.8:1080\n9.10.11.12:8000:login:password`}
-                className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-mono"
+              <label className="block text-xs text-zinc-400 mb-1">Протокол по умолчанию</label>
+              <CustomSelect
+                value={bulkProto}
+                onChange={(v) => setBulkProto(v as ProxyProtocol)}
+                options={[
+                  { value: 'http', label: 'HTTP / HTTPS' },
+                  { value: 'socks5', label: 'SOCKS5' },
+                ]}
               />
             </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBulkOpen(false)}
-                className="px-4 py-2 rounded-lg bg-zinc-800 text-sm cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="submit"
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Импортировать
-              </button>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Режим ротации</label>
+              <CustomSelect
+                value={bulkRotation}
+                onChange={(v) => setBulkRotation(v as ProxyRotationMode)}
+                options={[
+                  { value: 'sticky', label: 'Sticky (постоянный IP)' },
+                  { value: 'rotating', label: 'Rotating (ротация IP)' },
+                ]}
+              />
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">
+              Список прокси (по одному на строку)
+            </label>
+            <textarea
+              required
+              autoFocus
+              rows={7}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={`http://user:pass@1.2.3.4:8080\nsocks5://user:pass@5.6.7.8:1080\n9.10.11.12:8000:login:password`}
+              className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-mono focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </form>
+      </ModalDialog>
     </div>
   );
 }

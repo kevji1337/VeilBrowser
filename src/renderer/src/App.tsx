@@ -6,7 +6,6 @@ import {
   Puzzle,
   RefreshCw,
   Settings,
-  Shield,
   Square,
 } from 'lucide-react';
 import type {
@@ -84,9 +83,11 @@ export default function App() {
       <aside className="w-60 shrink-0 border-r border-zinc-800/80 bg-zinc-950 flex flex-col justify-between">
         <div>
           <div className="px-4 py-4 border-b border-zinc-800/80 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/20">
-              <Shield className="w-4 h-4 text-white" />
-            </div>
+            <img
+              src="./avatar.png"
+              alt="VeilBrowser"
+              className="w-9 h-9 rounded-xl object-cover border border-indigo-500/30 shadow-lg shadow-indigo-600/20"
+            />
             <div>
               <div className="font-semibold text-sm tracking-tight">VeilBrowser</div>
               <div className="text-[11px] text-zinc-400">Chromium + Camoufox</div>
