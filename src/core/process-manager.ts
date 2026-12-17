@@ -239,6 +239,10 @@ export class ProcessManager {
       if (opts.scriptPath) args.push(`--script-path=${opts.scriptPath}`);
       if (opts.scriptParams) args.push(`--script-params=${JSON.stringify(opts.scriptParams)}`);
 
+      // Per-profile isolated TEMP/TMP directory to prevent cross-profile disk artifacts
+      const profileTmpDir = path.join(cfg.profilesDir, profileId, 'tmp');
+      fs.mkdirSync(profileTmpDir, { recursive: true });
+
       const child = spawn(process.execPath, args, {
         detached: true,
         windowsHide: true,
@@ -246,6 +250,8 @@ export class ProcessManager {
         env: {
           ...process.env,
           ELECTRON_RUN_AS_NODE: '1',
+          TEMP: profileTmpDir,
+          TMP: profileTmpDir,
         },
       });
       child.unref();

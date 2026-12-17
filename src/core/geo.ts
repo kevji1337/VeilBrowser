@@ -114,22 +114,18 @@ export async function checkProxyAndGeo(
         throw new Error(data.message || 'ipwho.is failed');
       }
     } catch {
-      // Fallback: ip-api.com (HTTP)
-      const fallback = await fetchJsonViaProxy(
-        'http://ip-api.com/json/?fields=status,message,countryCode,regionName,city,lat,lon,timezone,query',
-        proxy,
-        12000
-      );
-      if (!fallback || fallback.status !== 'success') {
-        throw new Error(fallback?.message || 'Geo lookup failed');
+      // HTTPS fallback: ipapi.co (no plaintext HTTP leakage)
+      const fallback = await fetchJsonViaProxy('https://ipapi.co/json/', proxy, 12000);
+      if (!fallback || fallback.error) {
+        throw new Error(fallback?.reason || 'Geo lookup failed');
       }
       data = {
-        ip: fallback.query,
-        country_code: fallback.countryCode,
-        region: fallback.regionName,
+        ip: fallback.ip,
+        country_code: fallback.country_code,
+        region: fallback.region,
         city: fallback.city,
-        latitude: fallback.lat,
-        longitude: fallback.lon,
+        latitude: fallback.latitude,
+        longitude: fallback.longitude,
         timezone: { id: fallback.timezone },
       };
     }

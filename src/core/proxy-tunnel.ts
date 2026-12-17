@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { SocksClient } from 'socks';
 import type { ProxyProtocol } from '../shared/types';
@@ -50,7 +51,8 @@ async function openUpstreamSocket(
   // HTTP / HTTPS upstream proxy via CONNECT tunnel
   return new Promise((resolve, reject) => {
     const authHeader = buildBasicAuthHeader(upstream.username, upstream.password);
-    const req = http.request({
+    const reqFn = upstream.protocol === 'https' ? https.request : http.request;
+    const req = reqFn({
       host: upstream.host,
       port: upstream.port,
       method: 'CONNECT',
@@ -129,14 +131,15 @@ export function startLocalProxyTunnel(upstream: UpstreamProxy): Promise<LocalPro
         return;
       }
 
-      // HTTP upstream forwarding
+      // HTTP / HTTPS upstream forwarding
       const authHeader = buildBasicAuthHeader(upstream.username, upstream.password);
       const headers: http.OutgoingHttpHeaders = { ...clientReq.headers };
       if (authHeader) {
         headers['proxy-authorization'] = authHeader;
       }
 
-      const proxyReq = http.request(
+      const reqFn = upstream.protocol === 'https' ? https.request : http.request;
+      const proxyReq = reqFn(
         {
           host: upstream.host,
           port: upstream.port,
@@ -158,10 +161,15 @@ export function startLocalProxyTunnel(upstream: UpstreamProxy): Promise<LocalPro
       clientReq.pipe(proxyReq);
     });
 
-    // HTTPS CONNECT tunneling
+    // HTTPS CONNECT tunneling (supports IPv4, hostnames, and IPv6 literals like [2001:db8::1]:443)
     server.on('connect', (req, clientSocket, head) => {
-      const [targetHost, portStr] = (req.url || '').split(':');
-      const targetPort = Number(portStr || 443);
+      const rawUrl = req.url || '';
+      const lastColon = rawUrl.lastIndexOf(':');
+      const rawHost = lastColon > 0 ? rawUrl.slice(0, lastColon) : rawUrl;
+      const targetHost = rawHost.startsWith('[') && rawHost.endsWith(']')
+        ? rawHost.slice(1, -1)
+        : rawHost;
+      const targetPort = Number(lastColon > 0 ? rawUrl.slice(lastColon + 1) : 443) || 443;
 
       openUpstreamSocket(upstream, targetHost, targetPort)
         .then((upSocket) => {

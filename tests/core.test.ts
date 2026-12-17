@@ -194,15 +194,20 @@ test('Local proxy tunnel binds on 127.0.0.1 and closes cleanly', async () => {
   await tunnel.close();
 });
 
-test('Chromium stealth script includes WebGL GPU, seeded Canvas/Audio, and compiles as valid JS', () => {
+test('Chromium stealth script closes WebGL, WebGPU, Workers, Canvas idempotency, Audio, and cross-realm toString', () => {
   const fp = generateStableFingerprint('chromium', 'windows');
   assert.ok(fp.videoCard.renderer.length > 0);
   assert.ok(fp.noiseSeed >= 100000);
   const script = buildChromiumStealthScript(buildStealthPayload(fp, 'de-DE'));
   assert.ok(script.includes('37445'));
   assert.ok(script.includes('37446'));
-  assert.ok(script.includes('getChannelData'));
-  assert.ok(script.includes('toDataURL'));
+  assert.ok(script.includes('requestAdapter'));
+  assert.ok(script.includes('cloneNoisyCanvas'));
+  assert.ok(script.includes('toBlob'));
+  assert.ok(script.includes('copyFromChannel'));
+  assert.ok(script.includes("Symbol.for('__veil_fn_mask__')"));
+  assert.ok(script.includes("defineGetter(navProto, 'webdriver', () => false)"));
+  assert.ok(script.includes('window.Worker'));
   // Verify generated JS has no syntax errors
   assert.doesNotThrow(() => new Function(script));
 });

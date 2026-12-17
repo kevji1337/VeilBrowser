@@ -28,10 +28,28 @@ export async function launchCamoufoxProfile(
       }
     : undefined;
 
+  const seed = input.fingerprint.noiseSeed || 424242;
+  const stableConfig: Record<string, unknown> = {
+    // Fix Camoufox per-restart fingerprint drift by pinning deterministic per-profile seeds
+    'canvas:seed': seed,
+    'canvas:aaOffset': (seed % 5) - 2,
+    'audio:seed': seed ^ 0x5f3759df,
+    'fonts:spacing_seed': seed % 100000,
+    ...(input.fingerprint.videoCard?.vendor
+      ? { 'webGl:vendor': input.fingerprint.videoCard.vendor }
+      : {}),
+    ...(input.fingerprint.videoCard?.renderer
+      ? { 'webGl:renderer': input.fingerprint.videoCard.renderer }
+      : {}),
+  };
+
   const opts = await launchOptions({
     os: input.os,
     fingerprint: input.fingerprint.raw as any,
+    config: stableConfig,
     geoip: input.geo?.ip ? input.geo.ip : false,
+    // Protect against WebRTC local IP leaks when no geoip IP is available
+    block_webrtc: !input.geo?.ip,
     proxy: proxyOpt,
     headless: Boolean(input.headless),
     humanize: input.launchOpts.humanize ?? true,
@@ -40,11 +58,18 @@ export async function launchCamoufoxProfile(
       'app.update.auto': false,
       'browser.shell.checkDefaultBrowser': false,
       'network.proxy.socks_remote_dns': true,
+      // Disable Firefox DNS-over-HTTPS (TRR) so DNS never bypasses proxy
+      'network.trr.mode': 5,
+      ...(input.proxy ? { 'network.dns.disableIPv6': true } : {}),
       ...(input.launchOpts.firefoxUserPrefs || {}),
     },
   });
 
-  const context = await firefox.launchPersistentContext(input.userDataDir, opts as any);
+  // Always pass viewport: null to avoid Playwright forcing 1280x720 over Camoufox window metrics (camoufox#666)
+  const context = await firefox.launchPersistentContext(input.userDataDir, {
+    ...(opts as any),
+    viewport: null,
+  });
 
   const urlsToOpen =
     input.savedTabs && input.savedTabs.length > 0
