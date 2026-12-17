@@ -1,49 +1,60 @@
 <p align="center">
-  <img src="public/avatar.png" width="112" height="112" alt="VeilBrowser Logo" style="border-radius: 24px;" />
+  <img src="public/avatar.png" width="116" height="116" alt="VeilBrowser Logo" />
 </p>
 
 <h1 align="center">VeilBrowser</h1>
 
 <p align="center">
   <strong>Open-source, 100% local antidetect browser profile manager for Windows</strong><br/>
-  Dual-engine (<strong>Chromium / Patchright</strong> + <strong>Camoufox / Firefox</strong>) · Built-in HTTP & SOCKS5 Auth Tunnel · Deterministic Fingerprints · Zero Subscriptions · Unlimited Profiles
+  Dual-engine (<strong>Chromium / Patchright</strong> + <strong>Camoufox / Firefox</strong>) · Built-in HTTP & SOCKS5 Auth Tunnel · Verified Stealth · Unlimited Local Profiles
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron" />
+  <a href="https://github.com/kevji1337/VeilBrowser/actions/workflows/ci.yml">
+    <img src="https://github.com/kevji1337/VeilBrowser/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  </a>
+  <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45" />
   <img src="https://img.shields.io/badge/Node.js-24%20(node%3Asqlite)-339933?logo=node.js&logoColor=white" alt="Node 24" />
   <img src="https://img.shields.io/badge/Engines-Chromium%20%2B%20Camoufox-6366f1" alt="Dual Engine" />
-  <img src="https://img.shields.io/badge/License-MIT-10b981" alt="MIT License" />
+  <img src="https://img.shields.io/badge/Live%20Audit-14%2F14%20Passed-10b981" alt="Live Audit 14/14" />
+  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
 ---
 
 ## Why VeilBrowser?
 
-Commercial antidetect browsers (Dolphin Anty, AdsPower, GoLogin) charge monthly subscriptions, cap profile counts, and sync your session data through remote servers. **VeilBrowser** runs 100% locally on your machine with zero limits, a native dark Windows desktop app, and a clean local REST API for automation.
+Commercial antidetect browsers (**Dolphin Anty**, **AdsPower**, **GoLogin**, **Octo**) charge \$89–\$299/month, cap free profiles to 5–10, and sync your cookies/sessions through third-party cloud servers.
 
-## Key Features
+**VeilBrowser** is a native Windows desktop app that runs **100% locally** with zero limits, zero telemetry, AES-256-GCM encrypted proxy credentials, and both **Chromium (Patchright)** and **Camoufox (C++ Firefox)** engines side by side.
 
-- **Dual Antidetect Engines:**
-  - **Chromium (`patchright`)** — native Chrome UX, unpacked `.crx`/folder extensions (MetaMask, Phantom, translators), CDP automation port per profile, deterministic stealth injection (**WebGL GPU Vendor/Renderer**, **seeded Canvas 2D & AudioContext noise**, `hardwareConcurrency`, `deviceMemory`, `screen`, `platform`, `languages`, `webdriver` removal, `Function.prototype.toString` masking, WebRTC UDP leak protection).
-  - **Camoufox (Firefox)** — C++-level fingerprint spoofing for aggressive anti-bot systems (Cloudflare, DataDome, Akamai, PerimeterX) with built-in GeoIP & human-like cursor movement.
-- **Built-in Local Proxy Tunnel (HTTP / HTTPS / SOCKS5 with Auth):**
-  - Spawns a lightweight local HTTP/CONNECT forwarder per running Chromium profile on `127.0.0.1` that handles upstream HTTP and SOCKS5 username/password authentication transparently — **zero Chrome proxy password popups** and full SOCKS5 auth support.
-- **Automatic Geo-Consistency & Policies:**
-  - Automatically detects proxy exit IP, country, city, coordinates, timezone, and locale.
-  - Supports **`strict_country`** (blocks launch if a rotating proxy switches countries), **`follow_ip`**, and **`pinned`** geo modes.
-- **Persistent Stable Fingerprints:**
-  - Generated once per profile via BrowserForge Bayesian network (`fingerprint-generator`) and stored in SQLite (`node:sqlite`, WAL mode) — never randomized on every restart unless you explicitly click **New Fingerprint**.
-- **Power-User Desktop UI:**
-  - Bulk profile creation (up to 200 at once with automatic unused proxy assignment).
-  - Bulk proxy import from text (`http://user:pass@host:port`, `socks5://...`, `host:port:user:pass`) + live latency/country checker.
-  - Extensions manager (`data/extensions/`) with global or per-profile toggles.
-  - Custom tags, color-coded account statuses, notes, live RAM & active-window monitor, and Windows system tray integration.
-- **ZIP Export / Import & Crash Recovery:**
-  - Export any profile (cookies, IndexedDB, localStorage, fingerprint, tags — excluding heavy caches) to a portable `.zip` archive.
-  - Automatic `reconcile` cleans up dead PIDs and stale `parent.lock` / `SingletonLock` files after unexpected shutdowns.
-- **Local HTTP API & Automation SDK:**
-  - Built-in REST API on `http://127.0.0.1:3456` + TypeScript SDK (`src/sdk/index.ts`) for connecting Playwright/Patchright bots directly to persistent profiles.
+### VeilBrowser vs Commercial Antidetect Browsers
+
+| Feature | **VeilBrowser (OSS)** | Dolphin Anty | AdsPower / GoLogin |
+|---|:---:|:---:|:---:|
+| Price | **Free (MIT)** | \$89+/mo (10 free) | \$50–\$100+/mo |
+| Profile Limit | **Unlimited** | Tier-capped | Tier-capped |
+| Data Storage | **100% Local SQLite** | Cloud sync | Cloud sync |
+| Dual Engine (Chromium + Camoufox C++) | **Yes** | Chromium only | Chromium only |
+| Built-in HTTP & SOCKS5 Auth Tunnel | **Yes (zero popups)** | Yes | Yes |
+| Local REST API + Bot SDK | **Included** | Paid plans | Paid plans |
+| Portable ZIP Export / Import | **Yes** | Limited | Limited |
+| Live Antidetect Audit Suite | **`node scripts/live-audit.js`** | Closed source | Closed source |
+
+---
+
+## Verified Antidetect Protection (14/14 Live Audit Checks)
+
+VeilBrowser includes an automated live runtime audit (`scripts/live-audit.js`) that launches real Chrome and verifies every modern anti-bot vector in the page's **MAIN world**:
+
+- **UA & Client Hints Alignment:** Dynamically reads the installed Chrome binary version via CDP (`Browser.getVersion`) and synchronizes `User-Agent`, `Sec-CH-UA*`, `navigator.userAgentData.getHighEntropyValues()`, and weighted `Accept-Language` (`Emulation.setUserAgentOverride`).
+- **WebGL + WebGPU Alignment:** Spoofs `UNMASKED_VENDOR_WEBGL` / `UNMASKED_RENDERER_WEBGL` (WebGL1 & WebGL2) **and** `navigator.gpu.requestAdapter().info` with OS-consistent NVIDIA / AMD / Intel Direct3D11 GPUs.
+- **Dedicated Worker & OffscreenCanvas Parity:** Wraps `blob:` and same-origin `Worker` instances with a lightweight stealth preamble so `Worker.navigator` and `OffscreenCanvas` WebGL match the main thread (defeats CreepJS worker-scope lie detection).
+- **Cross-Realm `Function.prototype.toString` & Native Metadata:** Shares a non-enumerable `WeakMap` across same-origin realms (`Symbol.for`), preserves exact `.name` and `.length` on every patched method/getter, and sets `navigator.webdriver === false`.
+- **Idempotent, Non-Mutating Canvas & Consistent Audio:** Clones canvases offscreen before applying deterministic per-profile seeded noise (`toDataURL`, `toBlob`, `OffscreenCanvas.convertToBlob`) so consecutive calls return identical hashes; aligns `AudioBuffer.getChannelData`, `copyFromChannel`, and `AnalyserNode.getFloatFrequencyData`.
+- **Network, DNS & WebRTC Hardening:** Routes Chromium HTTP/HTTPS/SOCKS5 auth through a raw-TCP CONNECT local tunnel (preserving native Chrome TLS/JA3/JA4 & HTTP/2 fingerprints), blocks DNS/QUIC leaks (`--host-resolver-rules`, `--disable-quic`, `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), and never pre-grants `geolocation` permission (`prompt`).
+- **Camoufox Stability:** Pins per-profile `canvas:seed`, `audio:seed`, `fonts:spacing_seed`, and WebGL config across restarts, disables Firefox DoH bypass (`network.trr.mode: 5`), and passes `viewport: null`.
+- **Full Session & Tab Persistence:** Isolated `user_data` and `TEMP`/`TMP` per profile, automatic open-tab restoration (`tabs.json`), and graceful profile shutdown before VeilBrowser exits.
 
 ---
 
@@ -51,21 +62,21 @@ Commercial antidetect browsers (Dolphin Anty, AdsPower, GoLogin) charge monthly 
 
 ```mermaid
 flowchart TB
-    subgraph Desktop["VeilBrowser Desktop (Electron + React + Tailwind v4)"]
+    subgraph Desktop["VeilBrowser Desktop (Electron 45 + React 19 + Tailwind v4)"]
         UI["Renderer UI\nProfiles · Proxies · Extensions · Tags · Backups"]
         Main["Main Process (Node 24)\nIPC · System Tray · Local HTTP API (127.0.0.1:3456)"]
     end
 
     subgraph Core["Local Core (src/core & src/db)"]
         DB["SQLite (node:sqlite, WAL)\nAES-256-GCM encrypted proxy credentials"]
-        FP["BrowserForge Fingerprint + Seeded Noise"]
-        Geo["GeoIP Preflight & Country Policy"]
-        PM["Process Manager\nDetached Runners · Graceful Stop · Crash Recovery"]
+        FP["OS-Consistent BrowserForge Fingerprint + Seeded Noise"]
+        Geo["GeoIP Preflight & Country Policy (strict_country / follow_ip / pinned)"]
+        PM["Process Manager\nIsolated Runners · Tab Persistence · Graceful Stop · Crash Recovery"]
     end
 
     subgraph Runners["Isolated Profile Processes (1 process = 1 profile)"]
-        R1["Chromium (Patchright)\nLocal HTTP/SOCKS5 Tunnel · Stealth InitScript · Extensions · CDP"]
-        R2["Camoufox (Firefox)\nC++ Fingerprint · GeoIP · Persistent user_data_dir"]
+        R1["Chromium (Patchright)\nLocal HTTP/HTTPS/SOCKS5 Tunnel · CDP Client Hints · Stealth · Extensions"]
+        R2["Camoufox (Firefox)\nC++ Fingerprint · Pinned Seeds · GeoIP · Persistent user_data"]
     end
 
     UI <-->|IPC| Main
@@ -82,7 +93,7 @@ flowchart TB
 ## Quick Start (Windows 10/11)
 
 ### Prerequisites
-- **Node.js 24+** (uses built-in `node:sqlite` — no native C++ build tools required)
+- **Node.js 24+** (uses built-in `node:sqlite` — zero native C++ build tools required)
 - **Google Chrome** installed (or run `npx patchright install chromium`)
 
 ### Install & Run
@@ -100,34 +111,63 @@ npm run dev
 npm run pack:win
 ```
 
-The portable Windows build is generated in `dist/VeilBrowser/VeilBrowser.exe`. All profile data, SQLite database, extensions, and backups are stored in `data/` right next to the executable.
+Generates a portable Windows build at `dist/VeilBrowser/VeilBrowser.exe` (with embedded icon and metadata). All profile data, SQLite database, extensions, and backups live in `data/` right next to the executable.
 
-### Run Automated Tests
+### Run Automated Tests & Live Antidetect Audit
 
 ```powershell
+# Unit & integration tests (DB, crypto, proxy parser, tunnel, ZIP backup, crash recovery)
 npm test
+
+# Live runtime antidetect audit against real Chrome (14/14 checks in MAIN world)
+node scripts/live-audit.js
 ```
 
 ---
 
-## Local HTTP API (for Bots & Scripts)
+## Local HTTP API & Bot SDK
 
-When VeilBrowser is running, a local REST API is available on `http://127.0.0.1:3456`:
+When VeilBrowser is running, a local REST API listens strictly on `http://127.0.0.1:3456`:
 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/profiles` | List all profiles |
 | `POST` | `/api/profiles` | Create a profile |
-| `POST` | `/api/profiles/bulk` | Bulk create profiles |
+| `POST` | `/api/profiles/bulk` | Bulk create up to 200 profiles |
 | `POST` | `/api/profiles/:id/start` | Launch profile (returns `cdpPort` for Chromium) |
-| `POST` | `/api/profiles/:id/stop` | Gracefully stop profile |
-| `POST` | `/api/profiles/:id/run-script` | Run a Node.js automation script inside the profile |
+| `POST` | `/api/profiles/:id/stop` | Gracefully save session & stop profile |
+| `POST` | `/api/profiles/:id/run-script` | Run a Node.js task script inside the profile |
 | `GET` | `/api/proxies` | List proxy pool |
-| `POST` | `/api/proxies/bulk-import` | Bulk import proxies from text |
-| `POST` | `/api/proxies/:id/check` | Check proxy latency & exit GeoIP |
-| `GET` | `/api/system/health` | RAM usage & active profile count |
+| `POST` | `/api/proxies/bulk-import` | Bulk import HTTP/HTTPS/SOCKS5 proxies from text |
+| `POST` | `/api/proxies/:id/check` | Check proxy latency, exit IP & GeoIP |
+| `GET` | `/api/system/health` | Live RAM usage & active profile count |
+
+**Connecting a Patchright/Playwright bot to a Chromium profile (`src/sdk/index.ts`):**
+
+```ts
+import { connectChromiumProfile, stopProfile } from './src/sdk';
+
+const { page, disconnect } = await connectChromiumProfile('<PROFILE_ID>');
+await page.goto('https://browserleaks.com/webgl');
+await disconnect();
+await stopProfile('<PROFILE_ID>');
+```
 
 ---
+
+## Roadmap
+
+- [ ] Built-in Cookie Robot for automated account warmup
+- [ ] Pre-built GitHub Releases (`VeilBrowser-win-x64.zip`)
+- [ ] MCP (Model Context Protocol) server for driving VeilBrowser profiles from AI agents
+- [ ] macOS & Linux packaging support
+- [ ] Proxy provider API integrations (automatic IP rotation button)
+
+---
+
+## Contributing
+
+Pull requests, bug reports, and antidetect audit findings are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ## License
 

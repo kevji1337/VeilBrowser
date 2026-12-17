@@ -82,10 +82,20 @@ export function generateStableFingerprint(
 
   const fallbackPool = FALLBACK_GPUS[os] || FALLBACK_GPUS.windows;
   const fallbackGpu = fallbackPool[crypto.randomInt(0, fallbackPool.length)];
-  const videoCard = {
-    vendor: fp.videoCard?.vendor || fallbackGpu.vendor,
-    renderer: fp.videoCard?.renderer || fallbackGpu.renderer,
-  };
+  const rawRenderer = fp.videoCard?.renderer || '';
+  const gpuMatchesOs =
+    os === 'windows'
+      ? /Direct3D11|D3D11/i.test(rawRenderer)
+      : os === 'macos'
+      ? /Apple|Metal/i.test(rawRenderer)
+      : /Mesa|Vulkan|OpenGL/i.test(rawRenderer);
+
+  const videoCard = gpuMatchesOs && fp.videoCard?.vendor
+    ? { vendor: fp.videoCard.vendor, renderer: rawRenderer }
+    : fallbackGpu;
+
+  const expectedPlatform =
+    os === 'windows' ? 'Win32' : os === 'macos' ? 'MacIntel' : 'Linux x86_64';
 
   // Persistent per-profile seed (deterministic Canvas & AudioContext noise)
   const noiseSeed = crypto.randomInt(100000, 999999999);
@@ -105,9 +115,7 @@ export function generateStableFingerprint(
       pixelRatio: fp.screen.devicePixelRatio || 1,
     },
     navigator: {
-      platform:
-        fp.navigator.platform ||
-        (os === 'windows' ? 'Win32' : os === 'macos' ? 'MacIntel' : 'Linux x86_64'),
+      platform: expectedPlatform,
       hardwareConcurrency: fp.navigator.hardwareConcurrency || 8,
       deviceMemory: fp.navigator.deviceMemory || 8,
       languages: fp.navigator.languages || ['en-US', 'en'],

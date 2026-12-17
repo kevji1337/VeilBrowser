@@ -371,6 +371,27 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
       } catch {}
     }
 
+    if (typeof AnalyserNode !== 'undefined' && AnalyserNode.prototype.getFloatFrequencyData) {
+      const origGetFloatFreq = AnalyserNode.prototype.getFloatFrequencyData;
+      const freqOffset = ((cfg.noiseSeed % 200) - 100) * 1e-4;
+      try {
+        Object.defineProperty(AnalyserNode.prototype, 'getFloatFrequencyData', {
+          value: maskNative(function (array) {
+            const res = origGetFloatFreq.apply(this, arguments);
+            if (array && array.length > 0) {
+              const step = Math.max(1, Math.floor(array.length / 16));
+              for (let i = 0; i < array.length; i += step) {
+                if (Number.isFinite(array[i])) array[i] = array[i] + freqOffset;
+              }
+            }
+            return res;
+          }, 'getFloatFrequencyData', 1),
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
+
     // 7. Dedicated Worker stealth injection (blob: and same-origin classic workers)
     if (typeof window.Worker === 'function') {
       const OrigWorker = window.Worker;

@@ -193,6 +193,8 @@ export function enforceGeoPolicy(
     return {
       ...savedGeo,
       ip: liveGeo.ip,
+      // Keep timezone aligned with actual exit IP to prevent IP-vs-Intl timezone mismatch
+      timezone: liveGeo.timezone || savedGeo.timezone,
       resolvedAt: Date.now(),
     };
   }

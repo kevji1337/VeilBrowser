@@ -64,7 +64,8 @@ function buildUserAgentOverride(
 
   return {
     userAgent: syncedUa,
-    acceptLanguage: buildAcceptLanguageHeader(languages),
+    // CDP Emulation.setUserAgentOverride expects plain comma-separated codes and adds ;q= weights natively
+    acceptLanguage: Array.from(new Set(languages.filter(Boolean))).join(','),
     platform: fp.navigator.platform || (os === 'macos' ? 'MacIntel' : os === 'linux' ? 'Linux x86_64' : 'Win32'),
     userAgentMetadata: {
       brands: [
@@ -140,6 +141,9 @@ export async function launchChromiumProfile(
     ],
     viewport: null, // real window size for headful authenticity
     locale,
+    extraHTTPHeaders: {
+      'Accept-Language': buildAcceptLanguageHeader(stealthPayload.languages),
+    },
     ...(timezoneId ? { timezoneId } : {}),
     // Never pre-grant geolocation globally (avoids Playwright 'granted' permission fingerprint)
     ...(geolocation ? { geolocation } : {}),
@@ -157,7 +161,6 @@ export async function launchChromiumProfile(
     context = await chromium.launchPersistentContext(input.userDataDir, baseOptions);
   }
 
-  // Inject deterministic antidetect stealth before navigating to any site
   const stealthScript = buildChromiumStealthScript(stealthPayload);
   await context.addInitScript(stealthScript);
 
@@ -179,10 +182,16 @@ export async function launchChromiumProfile(
     stealthPayload.languages
   );
 
+  // In Patchright, use CDP Page.enable + Page.addScriptToEvaluateOnNewDocument
+  // so stealth patches execute in the page's MAIN world on every document & iframe!
   const applyCdpOverrides = async (page: Page) => {
     try {
       const cdp = await context.newCDPSession(page);
-      await cdp.send('Emulation.setUserAgentOverride', uaOverride as any);
+      await cdp.send('Page.enable');
+      await Promise.all([
+        cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: stealthScript }),
+        cdp.send('Emulation.setUserAgentOverride', uaOverride as any),
+      ]);
     } catch {
       // ignore closed pages or chrome:// pages
     }

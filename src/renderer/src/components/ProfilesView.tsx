@@ -656,11 +656,16 @@ export function ProfilesView({
                 rollFingerprint(fEngine, next);
               }}
               options={[
-                { value: 'windows', label: 'Windows' },
+                { value: 'windows', label: 'Windows (рекомендуется)' },
                 { value: 'macos', label: 'macOS' },
                 { value: 'linux', label: 'Linux' },
               ]}
             />
+            {fOs !== 'windows' && (
+              <p className="text-[10px] text-amber-400/90 mt-1">
+                На Windows-хосте для максимальной чистоты шрифтов и голосов лучше использовать Windows.
+              </p>
+            )}
           </div>
 
           {/* Fingerprint generator card */}
