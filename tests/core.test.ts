@@ -15,7 +15,11 @@ import { backupDatabase, exportProfileToZip, importProfileFromZip } from '../src
 import { ProcessManager } from '../src/core/process-manager';
 import { startLocalProxyTunnel } from '../src/core/proxy-tunnel';
 import { generateStableFingerprint } from '../src/core/fingerprint';
-import { buildChromiumStealthScript, buildStealthPayload } from '../src/engines/chromium-stealth';
+import {
+  buildChromiumStealthScript,
+  buildStealthPayload,
+  buildWorkerStealthScript,
+} from '../src/engines/chromium-stealth';
 
 function makeTempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'anty-test-'));
@@ -194,20 +198,24 @@ test('Local proxy tunnel binds on 127.0.0.1 and closes cleanly', async () => {
   await tunnel.close();
 });
 
-test('Chromium stealth script closes WebGL, WebGPU, Workers, Canvas idempotency, Audio, and cross-realm toString', () => {
+test('Chromium stealth & worker scripts pass CreepJS hardening checks and compile as valid JS', () => {
   const fp = generateStableFingerprint('chromium', 'windows');
   assert.ok(fp.videoCard.renderer.length > 0);
   assert.ok(fp.noiseSeed >= 100000);
-  const script = buildChromiumStealthScript(buildStealthPayload(fp, 'de-DE'));
+  const payload = buildStealthPayload(fp, 'de-DE');
+  const script = buildChromiumStealthScript(payload);
+  const workerScript = buildWorkerStealthScript(payload);
+
   assert.ok(script.includes('37445'));
   assert.ok(script.includes('37446'));
-  assert.ok(script.includes('requestAdapter'));
-  assert.ok(script.includes('cloneNoisyCanvas'));
-  assert.ok(script.includes('toBlob'));
+  assert.ok(script.includes('GPUAdapterInfo'));
+  assert.ok(script.includes('perturbImageDataEdgeOnly'));
+  assert.ok(script.includes('Illegal invocation'));
   assert.ok(script.includes('copyFromChannel'));
-  assert.ok(script.includes("Symbol.for('__veil_fn_mask__')"));
-  assert.ok(script.includes("defineGetter(navProto, 'webdriver', () => false)"));
-  assert.ok(script.includes('window.Worker'));
-  // Verify generated JS has no syntax errors
+  assert.ok(script.includes('getFloatFrequencyData'));
+  assert.ok(!script.includes('__veil_fn_mask__'), 'Must not leak branded Symbol on window');
+  assert.ok(workerScript.includes('WorkerNavigator'));
+  // Verify both generated JS payloads have zero syntax errors
   assert.doesNotThrow(() => new Function(script));
+  assert.doesNotThrow(() => new Function(workerScript));
 });

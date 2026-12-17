@@ -30,40 +30,68 @@ export async function launchCamoufoxProfile(
 
   const seed = input.fingerprint.noiseSeed || 424242;
   const stableConfig: Record<string, unknown> = {
-    // Fix Camoufox per-restart fingerprint drift by pinning deterministic per-profile seeds
+    // Pin deterministic per-profile seeds in Camoufox 2.0 so fingerprints never drift across restarts
     'canvas:seed': seed,
     'canvas:aaOffset': (seed % 5) - 2,
     'audio:seed': seed ^ 0x5f3759df,
     'fonts:spacing_seed': seed % 100000,
-    ...(input.fingerprint.videoCard?.vendor
-      ? { 'webGl:vendor': input.fingerprint.videoCard.vendor }
-      : {}),
-    ...(input.fingerprint.videoCard?.renderer
-      ? { 'webGl:renderer': input.fingerprint.videoCard.renderer }
+    ...(input.launchOpts.window
+      ? {
+          'window.outerWidth': winW,
+          'window.outerHeight': winH,
+        }
       : {}),
   };
 
-  const opts = await launchOptions({
-    os: input.os,
-    fingerprint: input.fingerprint.raw as any,
-    config: stableConfig,
-    geoip: input.geo?.ip ? input.geo.ip : false,
-    // Protect against WebRTC local IP leaks when no geoip IP is available
-    block_webrtc: !input.geo?.ip,
-    proxy: proxyOpt,
-    headless: Boolean(input.headless),
-    humanize: input.launchOpts.humanize ?? true,
-    window: [winW, winH],
-    firefox_user_prefs: {
-      'app.update.auto': false,
-      'browser.shell.checkDefaultBrowser': false,
-      'network.proxy.socks_remote_dns': true,
-      // Disable Firefox DNS-over-HTTPS (TRR) so DNS never bypasses proxy
-      'network.trr.mode': 5,
-      ...(input.proxy ? { 'network.dns.disableIPv6': true } : {}),
-      ...(input.launchOpts.firefoxUserPrefs || {}),
-    },
-  });
+  // Pass webgl_config: [vendor, renderer] so camoufox-js pulls matching WebGL parameters/extensions/shaders
+  // from webgl_data.db instead of calling sampleWebGL() randomly on every launch!
+  const webglPair: [string, string] | undefined =
+    input.fingerprint.videoCard?.vendor && input.fingerprint.videoCard?.renderer
+      ? [input.fingerprint.videoCard.vendor, input.fingerprint.videoCard.renderer]
+      : undefined;
+
+  let opts: any;
+  try {
+    opts = await launchOptions({
+      os: input.os,
+      fingerprint: input.fingerprint.raw as any,
+      config: stableConfig,
+      ...(webglPair ? { webgl_config: webglPair } : {}),
+      geoip: input.geo?.ip ? input.geo.ip : false,
+      block_webrtc: !input.geo?.ip,
+      proxy: proxyOpt,
+      headless: Boolean(input.headless),
+      humanize: input.launchOpts.humanize ?? true,
+      firefox_user_prefs: {
+        'app.update.auto': false,
+        'browser.shell.checkDefaultBrowser': false,
+        'network.proxy.socks_remote_dns': true,
+        'network.trr.mode': 5,
+        ...(input.proxy ? { 'network.dns.disableIPv6': true } : {}),
+        ...(input.launchOpts.firefoxUserPrefs || {}),
+      },
+    });
+  } catch {
+    // Graceful fallback if webgl_config pair is not in webgl_data.db
+    opts = await launchOptions({
+      os: input.os,
+      fingerprint: input.fingerprint.raw as any,
+      config: stableConfig,
+      geoip: input.geo?.ip ? input.geo.ip : false,
+      block_webrtc: !input.geo?.ip,
+      proxy: proxyOpt,
+      headless: Boolean(input.headless),
+      humanize: input.launchOpts.humanize ?? true,
+      firefox_user_prefs: {
+        'app.update.auto': false,
+        'browser.shell.checkDefaultBrowser': false,
+        'network.proxy.socks_remote_dns': true,
+        'network.trr.mode': 5,
+        ...(input.proxy ? { 'network.dns.disableIPv6': true } : {}),
+        ...(input.launchOpts.firefoxUserPrefs || {}),
+      },
+    });
+  }
 
   // Always pass viewport: null to avoid Playwright forcing 1280x720 over Camoufox window metrics (camoufox#666)
   const context = await firefox.launchPersistentContext(input.userDataDir, {

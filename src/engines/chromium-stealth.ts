@@ -46,52 +46,131 @@ export function buildStealthPayload(
 }
 
 /**
- * Executed in every page/frame of a Chromium profile via context.addInitScript.
- * Closes all audited CRITICAL/HIGH/MEDIUM JS-layer leaks:
- * - Cross-realm Function.prototype.toString masking + proper .name / .length metadata
- * - navigator.webdriver === false (native Chrome value)
- * - WebGL / WebGL2 + WebGPU (navigator.gpu.requestAdapter) GPU alignment
- * - Idempotent, non-mutating Canvas 2D (toDataURL / toBlob / getImageData / OffscreenCanvas)
- * - Consistent AudioBuffer (getChannelData + copyFromChannel)
- * - Dynamic screen >= window.outer geometry consistency
- * - Dedicated Worker / SharedWorker preamble injection for blob: and same-origin workers
+ * Compact Worker / SharedWorker stealth script injected via browser-level CDP
+ * BEFORE the worker executes (preserves CSP worker-src 'self' and self.location.href).
+ */
+export function buildWorkerStealthScript(payload: StealthPayload): string {
+  return `(() => {
+    if (typeof self === 'undefined' || !self.navigator) return;
+    const cfg = ${JSON.stringify({
+      hardwareConcurrency: payload.hardwareConcurrency,
+      deviceMemory: payload.deviceMemory,
+      platform: payload.platform,
+      languages: payload.languages,
+      gpuVendor: payload.gpuVendor,
+      gpuRenderer: payload.gpuRenderer,
+      noiseSeed: payload.noiseSeed,
+    })};
+
+    const maskedFns = new WeakMap();
+    const nativeToString = Function.prototype.toString;
+    const patchedToString = {
+      toString() {
+        if (maskedFns.has(this)) return maskedFns.get(this);
+        return nativeToString.call(this);
+      },
+    }.toString;
+    maskedFns.set(patchedToString, 'function toString() { [native code] }');
+    try {
+      Object.defineProperty(Function.prototype, 'toString', {
+        value: patchedToString,
+        configurable: true,
+        writable: true,
+        enumerable: false,
+      });
+    } catch {}
+
+    function maskNative(fn, name, length) {
+      try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch {}
+      if (typeof length === 'number') {
+        try { Object.defineProperty(fn, 'length', { value: length, configurable: true }); } catch {}
+      }
+      maskedFns.set(fn, 'function ' + name + '() { [native code] }');
+      return fn;
+    }
+
+    function defineWorkerGetter(obj, prop, getterImpl, expectedCtor) {
+      try {
+        const getter = {
+          [prop]() {
+            if (expectedCtor && !(this instanceof expectedCtor)) {
+              throw new TypeError('Illegal invocation');
+            }
+            return getterImpl.call(this);
+          },
+        }[prop];
+        maskNative(getter, 'get ' + prop, 0);
+        Object.defineProperty(obj, prop, {
+          get: getter,
+          set: undefined,
+          enumerable: true,
+          configurable: true,
+        });
+      } catch {}
+    }
+
+    const navProto = Object.getPrototypeOf(self.navigator);
+    const navCtor = typeof WorkerNavigator !== 'undefined' ? WorkerNavigator : null;
+    const frozenLangs = Object.freeze([...cfg.languages]);
+    defineWorkerGetter(navProto, 'hardwareConcurrency', () => cfg.hardwareConcurrency, navCtor);
+    defineWorkerGetter(navProto, 'deviceMemory', () => cfg.deviceMemory, navCtor);
+    defineWorkerGetter(navProto, 'platform', () => cfg.platform, navCtor);
+    defineWorkerGetter(navProto, 'languages', () => frozenLangs, navCtor);
+    defineWorkerGetter(navProto, 'language', () => frozenLangs[0] || 'en-US', navCtor);
+
+    function patchWebGL(proto) {
+      if (!proto || !proto.getParameter) return;
+      const origGetParameter = proto.getParameter;
+      const patched = {
+        getParameter(param) {
+          if (param === 37445) return cfg.gpuVendor;
+          if (param === 37446) return cfg.gpuRenderer;
+          return origGetParameter.apply(this, arguments);
+        },
+      }.getParameter;
+      maskNative(patched, 'getParameter', 1);
+      try {
+        Object.defineProperty(proto, 'getParameter', {
+          value: patched,
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
+    if (typeof WebGLRenderingContext !== 'undefined') patchWebGL(WebGLRenderingContext.prototype);
+    if (typeof WebGL2RenderingContext !== 'undefined') patchWebGL(WebGL2RenderingContext.prototype);
+  })();`;
+}
+
+/**
+ * Executed in every page/iframe MAIN world via CDP Page.addScriptToEvaluateOnNewDocument.
+ * Zero properties or Symbols added to window/window.top; uses shorthand methods (no [[Construct]]),
+ * enforces Illegal invocation on prototype getters, preserves clean Error.stack,
+ * spoofs WebGPU via GPUAdapter.prototype + GPUAdapterInfo.prototype,
+ * and applies edge-only deterministic Canvas noise (passes CreepJS known-pixel tests).
  */
 export function buildChromiumStealthScript(payload: StealthPayload): string {
   return `(() => {
     const cfg = ${JSON.stringify(payload)};
 
-    // Shared cross-realm WeakMap on window.top (same-origin iframes share the exact same mask registry)
-    const MASK_SYM = Symbol.for('__veil_fn_mask__');
-    let maskedFns;
-    try {
-      const topObj = window.top || window;
-      if (!topObj[MASK_SYM]) {
-        Object.defineProperty(topObj, MASK_SYM, {
-          value: new WeakMap(),
-          enumerable: false,
-          configurable: false,
-          writable: false,
-        });
-      }
-      maskedFns = topObj[MASK_SYM];
-    } catch {
-      maskedFns = new WeakMap();
-    }
-
+    // Pure closure-scoped WeakMap — zero properties or Symbols added to window/window.top!
+    const maskedFns = new WeakMap();
     const nativeToString = Function.prototype.toString;
-    const proxyToString = new Proxy(nativeToString, {
-      apply(target, thisArg, args) {
-        if (maskedFns.has(thisArg)) {
-          return maskedFns.get(thisArg);
+
+    // Shorthand method (not Proxy) so Function.prototype.toString.call({}) has no Object.apply Proxy frame in Error.stack
+    const patchedToString = {
+      toString() {
+        if (maskedFns.has(this)) {
+          return maskedFns.get(this);
         }
-        return Reflect.apply(target, thisArg, args);
+        return nativeToString.call(this);
       },
-    });
-    // Register proxyToString itself so Function.prototype.toString.toString() returns native string with name
-    maskedFns.set(proxyToString, 'function toString() { [native code] }');
+    }.toString;
+    maskedFns.set(patchedToString, 'function toString() { [native code] }');
+
     try {
       Object.defineProperty(Function.prototype, 'toString', {
-        value: proxyToString,
+        value: patchedToString,
         configurable: true,
         writable: true,
         enumerable: false,
@@ -111,11 +190,65 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
       return fn;
     }
 
-    function defineGetter(obj, prop, getterImpl) {
+    // Bridge same-origin iframe Function.prototype.toString to consult parent's closure maskedFns
+    // without exposing any Symbol or property on window!
+    const patchedIframeWindows = new WeakSet();
+    function bridgeIframeToString(win) {
       try {
-        const getter = maskNative(function () {
-          return getterImpl.call(this);
-        }, 'get ' + prop, 0);
+        if (!win || patchedIframeWindows.has(win)) return;
+        patchedIframeWindows.add(win);
+        const childOrigToString = win.Function.prototype.toString;
+        const childPatched = {
+          toString() {
+            if (maskedFns.has(this)) return maskedFns.get(this);
+            return childOrigToString.call(this);
+          },
+        }.toString;
+        maskedFns.set(childPatched, 'function toString() { [native code] }');
+        Object.defineProperty(win.Function.prototype, 'toString', {
+          value: childPatched,
+          configurable: true,
+          writable: true,
+          enumerable: false,
+        });
+      } catch {}
+    }
+
+    if (typeof HTMLIFrameElement !== 'undefined') {
+      const cwDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+      if (cwDesc && cwDesc.get) {
+        const origCwGet = cwDesc.get;
+        const wrappedCwGet = {
+          contentWindow() {
+            if (!(this instanceof HTMLIFrameElement)) throw new TypeError('Illegal invocation');
+            const win = origCwGet.call(this);
+            if (win) bridgeIframeToString(win);
+            return win;
+          },
+        }.contentWindow;
+        maskNative(wrappedCwGet, 'get contentWindow', 0);
+        try {
+          Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+            get: wrappedCwGet,
+            set: undefined,
+            enumerable: true,
+            configurable: true,
+          });
+        } catch {}
+      }
+    }
+
+    function defineGetter(obj, prop, getterImpl, expectedCtor) {
+      try {
+        const getter = {
+          [prop]() {
+            if (expectedCtor && !(this instanceof expectedCtor)) {
+              throw new TypeError('Illegal invocation');
+            }
+            return getterImpl.call(this);
+          },
+        }[prop];
+        maskNative(getter, 'get ' + prop, 0);
         Object.defineProperty(obj, prop, {
           get: getter,
           set: undefined,
@@ -125,43 +258,49 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
       } catch {}
     }
 
-    // 1. navigator.webdriver === false (matches real Chrome) + hardware/platform/languages
+    // 1. navigator.webdriver === false + hardware/platform/languages (enforcing Illegal invocation)
     const navProto = Object.getPrototypeOf(navigator);
+    const navCtor = typeof Navigator !== 'undefined' ? Navigator : null;
     const frozenLangs = Object.freeze([...cfg.languages]);
-    defineGetter(navProto, 'webdriver', () => false);
-    defineGetter(navProto, 'hardwareConcurrency', () => cfg.hardwareConcurrency);
-    defineGetter(navProto, 'deviceMemory', () => cfg.deviceMemory);
-    defineGetter(navProto, 'platform', () => cfg.platform);
-    defineGetter(navProto, 'languages', () => frozenLangs);
-    defineGetter(navProto, 'language', () => frozenLangs[0] || 'en-US');
+    defineGetter(navProto, 'webdriver', () => false, navCtor);
+    defineGetter(navProto, 'hardwareConcurrency', () => cfg.hardwareConcurrency, navCtor);
+    defineGetter(navProto, 'deviceMemory', () => cfg.deviceMemory, navCtor);
+    defineGetter(navProto, 'platform', () => cfg.platform, navCtor);
+    defineGetter(navProto, 'languages', () => frozenLangs, navCtor);
+    defineGetter(navProto, 'language', () => frozenLangs[0] || 'en-US', navCtor);
 
-    // 2. Screen metrics — dynamically guaranteed >= window.outerWidth / outerHeight
+    // 2. Screen metrics — dynamically >= window.outerWidth / outerHeight (enforcing Illegal invocation)
     const scrProto = Object.getPrototypeOf(screen);
-    defineGetter(scrProto, 'width', () => Math.max(cfg.screen.width, window.outerWidth || 0));
-    defineGetter(scrProto, 'height', () => Math.max(cfg.screen.height, window.outerHeight || 0));
+    const scrCtor = typeof Screen !== 'undefined' ? Screen : null;
+    defineGetter(scrProto, 'width', () => Math.max(cfg.screen.width, window.outerWidth || 0), scrCtor);
+    defineGetter(scrProto, 'height', () => Math.max(cfg.screen.height, window.outerHeight || 0), scrCtor);
     defineGetter(scrProto, 'availWidth', () =>
       Math.min(
         Math.max(cfg.screen.availWidth, window.outerWidth || 0),
         Math.max(cfg.screen.width, window.outerWidth || 0)
-      )
+      ),
+      scrCtor
     );
     defineGetter(scrProto, 'availHeight', () => {
       const h = Math.max(cfg.screen.height, window.outerHeight || 0);
       const ah = Math.max(cfg.screen.availHeight, window.outerHeight || 0);
       return Math.min(ah, h);
-    });
-    defineGetter(scrProto, 'colorDepth', () => cfg.screen.colorDepth);
-    defineGetter(scrProto, 'pixelDepth', () => cfg.screen.colorDepth);
+    }, scrCtor);
+    defineGetter(scrProto, 'colorDepth', () => cfg.screen.colorDepth, scrCtor);
+    defineGetter(scrProto, 'pixelDepth', () => cfg.screen.colorDepth, scrCtor);
 
-    // 3. WebGL & WebGL2 GPU Vendor/Renderer
+    // 3. WebGL & WebGL2 GPU Vendor/Renderer (shorthand method, no [[Construct]])
     function patchWebGL(proto) {
       if (!proto || !proto.getParameter) return;
       const origGetParameter = proto.getParameter;
-      const patched = maskNative(function (param) {
-        if (param === 37445) return cfg.gpuVendor;
-        if (param === 37446) return cfg.gpuRenderer;
-        return origGetParameter.apply(this, arguments);
-      }, 'getParameter', 1);
+      const patched = {
+        getParameter(param) {
+          if (param === 37445) return cfg.gpuVendor;
+          if (param === 37446) return cfg.gpuRenderer;
+          return origGetParameter.apply(this, arguments);
+        },
+      }.getParameter;
+      maskNative(patched, 'getParameter', 1);
       try {
         Object.defineProperty(proto, 'getParameter', {
           value: patched,
@@ -173,71 +312,89 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
     if (typeof WebGLRenderingContext !== 'undefined') patchWebGL(WebGLRenderingContext.prototype);
     if (typeof WebGL2RenderingContext !== 'undefined') patchWebGL(WebGL2RenderingContext.prototype);
 
-    // 4. WebGPU (navigator.gpu.requestAdapter) alignment with WebGL GPU
-    function deriveWebGpuInfo() {
+    // 4. WebGPU alignment via GPUAdapter.prototype.info + GPUAdapterInfo.prototype
+    function deriveWebGpuSpec() {
       const r = (cfg.gpuRenderer || '').toLowerCase();
       if (r.includes('nvidia')) {
-        return { vendor: 'nvidia', architecture: 'ampere', device: '', description: cfg.gpuRenderer };
+        let arch = 'ampere';
+        if (/40\d0|ada/.test(r)) arch = 'ada';
+        else if (/16\d0|20\d0|turing/.test(r)) arch = 'turing';
+        else if (/10\d0|pascal/.test(r)) arch = 'pascal';
+        return { vendor: 'nvidia', architecture: arch, device: '', description: '' };
       }
       if (r.includes('amd') || r.includes('radeon')) {
-        return { vendor: 'amd', architecture: 'rdna-2', device: '', description: cfg.gpuRenderer };
+        const arch = /7\d00/.test(r) ? 'rdna-3' : 'rdna-2';
+        return { vendor: 'amd', architecture: arch, device: '', description: '' };
       }
       if (r.includes('apple')) {
-        return { vendor: 'apple', architecture: 'metal-3', device: '', description: cfg.gpuRenderer };
+        return { vendor: 'apple', architecture: 'metal-3', device: '', description: '' };
       }
-      return { vendor: 'intel', architecture: 'gen-12lp', device: '', description: cfg.gpuRenderer };
+      return { vendor: 'intel', architecture: 'gen-12lp', device: '', description: '' };
     }
 
-    if (typeof GPU !== 'undefined' && GPU.prototype && GPU.prototype.requestAdapter) {
-      const origRequestAdapter = GPU.prototype.requestAdapter;
-      const spoofedGpuInfo = Object.freeze(deriveWebGpuInfo());
-      const patchedRequestAdapter = maskNative(async function () {
-        const adapter = await origRequestAdapter.apply(this, arguments);
-        if (!adapter) return adapter;
+    function buildGpuAdapterInfoObj() {
+      const spec = deriveWebGpuSpec();
+      const infoProto = typeof GPUAdapterInfo !== 'undefined' ? GPUAdapterInfo.prototype : Object.prototype;
+      const obj = Object.create(infoProto);
+      for (const [k, v] of Object.entries(spec)) {
+        const g = { [k]() { return v; } }[k];
+        maskNative(g, 'get ' + k, 0);
+        Object.defineProperty(obj, k, { get: g, enumerable: true, configurable: true });
+      }
+      return obj;
+    }
+
+    if (typeof GPUAdapter !== 'undefined' && GPUAdapter.prototype) {
+      const spoofedInfo = buildGpuAdapterInfoObj();
+      defineGetter(GPUAdapter.prototype, 'info', () => spoofedInfo, GPUAdapter);
+      if (typeof GPUAdapter.prototype.requestAdapterInfo === 'function') {
+        const patchedReqInfo = {
+          async requestAdapterInfo() {
+            if (!(this instanceof GPUAdapter)) throw new TypeError('Illegal invocation');
+            return spoofedInfo;
+          },
+        }.requestAdapterInfo;
+        maskNative(patchedReqInfo, 'requestAdapterInfo', 0);
         try {
-          Object.defineProperty(adapter, 'info', {
-            get: maskNative(function () { return spoofedGpuInfo; }, 'get info', 0),
+          Object.defineProperty(GPUAdapter.prototype, 'requestAdapterInfo', {
+            value: patchedReqInfo,
             configurable: true,
+            writable: true,
           });
         } catch {}
-        if (typeof adapter.requestAdapterInfo === 'function') {
-          try {
-            Object.defineProperty(adapter, 'requestAdapterInfo', {
-              value: maskNative(async function () { return spoofedGpuInfo; }, 'requestAdapterInfo', 0),
-              configurable: true,
-              writable: true,
-            });
-          } catch {}
-        }
-        return adapter;
-      }, 'requestAdapter', 0);
-      try {
-        Object.defineProperty(GPU.prototype, 'requestAdapter', {
-          value: patchedRequestAdapter,
-          configurable: true,
-          writable: true,
-        });
-      } catch {}
+      }
     }
 
-    // 5. Idempotent, non-mutating deterministic Canvas 2D noise (toDataURL, toBlob, getImageData, OffscreenCanvas)
-    function seededNoise(seed, i) {
-      let x = (seed ^ (i * 2654435761)) >>> 0;
+    // 5. Edge-only deterministic Canvas 2D noise (preserves solid-color known-pixel tests,
+    // idempotent across toDataURL / toBlob / getImageData / OffscreenCanvas)
+    function seededNoise(seed, gx, gy) {
+      let x = (seed ^ Math.imul(gx + 1, 2654435761) ^ Math.imul(gy + 1, 2246822519)) >>> 0;
       x ^= x << 13;
       x ^= x >>> 17;
       x ^= x << 5;
       return (x & 1) ? 1 : -1;
     }
 
-    function perturbImageData(imgData) {
+    function perturbImageDataEdgeOnly(imgData, sx = 0, sy = 0) {
       const d = imgData.data;
-      if (!d || d.length < 16) return;
-      const step = Math.max(4, Math.floor(d.length / 64));
-      for (let i = 0; i < d.length; i += step) {
-        const idx = i - (i % 4);
-        if (d[idx + 3] > 0) {
-          const delta = seededNoise(cfg.noiseSeed, idx);
-          d[idx] = Math.max(0, Math.min(255, d[idx] + delta));
+      const w = imgData.width;
+      const h = imgData.height;
+      if (!d || w < 2 || h < 2) return;
+      for (let y = 1; y < h; y++) {
+        for (let x = 1; x < w; x++) {
+          const idx = (y * w + x) * 4;
+          if (d[idx + 3] === 0) continue;
+          const left = idx - 4;
+          const up = idx - w * 4;
+          // Only perturb anti-aliased / gradient edge pixels (never flat solid-color fills!)
+          const diffLeft =
+            Math.abs(d[idx] - d[left]) + Math.abs(d[idx + 1] - d[left + 1]) + Math.abs(d[idx + 2] - d[left + 2]);
+          const diffUp =
+            Math.abs(d[idx] - d[up]) + Math.abs(d[idx + 1] - d[up + 1]) + Math.abs(d[idx + 2] - d[up + 2]);
+          if ((diffLeft > 4 || diffUp > 4) && ((sx + x + sy + y) % 7 === 0)) {
+            const delta = seededNoise(cfg.noiseSeed, sx + x, sy + y);
+            d[idx] = Math.max(0, Math.min(255, d[idx] + delta));
+          }
         }
       }
     }
@@ -258,76 +415,110 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
       const cloneCtx = clone.getContext('2d');
       if (!cloneCtx) return sourceCanvas;
       const img = origGetImageData.call(srcCtx, 0, 0, w, h);
-      perturbImageData(img);
+      perturbImageDataEdgeOnly(img, 0, 0);
       cloneCtx.putImageData(img, 0, 0);
       return clone;
     }
 
     try {
-      Object.defineProperty(CanvasRenderingContext2D.prototype, 'getImageData', {
-        value: maskNative(function () {
+      const patchedGetImageData = {
+        getImageData(sx, sy, sw, sh) {
           const img = origGetImageData.apply(this, arguments);
-          try { perturbImageData(img); } catch {}
+          try { perturbImageDataEdgeOnly(img, Math.floor(sx) || 0, Math.floor(sy) || 0); } catch {}
           return img;
-        }, 'getImageData', 4),
+        },
+      }.getImageData;
+      maskNative(patchedGetImageData, 'getImageData', 4);
+      Object.defineProperty(CanvasRenderingContext2D.prototype, 'getImageData', {
+        value: patchedGetImageData,
         configurable: true,
         writable: true,
       });
 
-      Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', {
-        value: maskNative(function () {
+      const patchedToDataURL = {
+        toDataURL() {
           try {
             const target = cloneNoisyCanvas(this);
             return origToDataURL.apply(target, arguments);
           } catch {
             return origToDataURL.apply(this, arguments);
           }
-        }, 'toDataURL', 0),
+        },
+      }.toDataURL;
+      maskNative(patchedToDataURL, 'toDataURL', 0);
+      Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', {
+        value: patchedToDataURL,
         configurable: true,
         writable: true,
       });
 
-      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', {
-        value: maskNative(function () {
+      const patchedToBlob = {
+        toBlob() {
           try {
             const target = cloneNoisyCanvas(this);
             return origToBlob.apply(target, arguments);
           } catch {
             return origToBlob.apply(this, arguments);
           }
-        }, 'toBlob', 1),
+        },
+      }.toBlob;
+      maskNative(patchedToBlob, 'toBlob', 1);
+      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', {
+        value: patchedToBlob,
         configurable: true,
         writable: true,
       });
     } catch {}
 
-    if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
-      const origConvertToBlob = OffscreenCanvas.prototype.convertToBlob;
+    if (typeof OffscreenCanvasRenderingContext2D !== 'undefined' && OffscreenCanvasRenderingContext2D.prototype.getImageData) {
+      const origOffGetImg = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+      const patchedOffGetImg = {
+        getImageData(sx, sy, sw, sh) {
+          const img = origOffGetImg.apply(this, arguments);
+          try { perturbImageDataEdgeOnly(img, Math.floor(sx) || 0, Math.floor(sy) || 0); } catch {}
+          return img;
+        },
+      }.getImageData;
+      maskNative(patchedOffGetImg, 'getImageData', 4);
       try {
-        Object.defineProperty(OffscreenCanvas.prototype, 'convertToBlob', {
-          value: maskNative(function () {
-            try {
-              const ctx = this.getContext('2d');
-              if (ctx && this.width > 0 && this.height > 0 && this.width * this.height <= 4096 * 4096) {
-                const clone = new OffscreenCanvas(this.width, this.height);
-                const cctx = clone.getContext('2d');
-                if (cctx) {
-                  const img = ctx.getImageData(0, 0, this.width, this.height);
-                  perturbImageData(img);
-                  cctx.putImageData(img, 0, 0);
-                  return origConvertToBlob.apply(clone, arguments);
-                }
-              }
-            } catch {}
-            return origConvertToBlob.apply(this, arguments);
-          }, 'convertToBlob', 0),
+        Object.defineProperty(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', {
+          value: patchedOffGetImg,
           configurable: true,
           writable: true,
         });
       } catch {}
     }
 
-    // 6. Deterministic AudioContext noise (getChannelData + copyFromChannel consistent)
+    if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
+      const origConvertToBlob = OffscreenCanvas.prototype.convertToBlob;
+      const patchedConvertToBlob = {
+        convertToBlob() {
+          try {
+            const ctx = this.getContext('2d');
+            if (ctx && this.width > 0 && this.height > 0 && this.width * this.height <= 4096 * 4096) {
+              const clone = new OffscreenCanvas(this.width, this.height);
+              const cctx = clone.getContext('2d');
+              if (cctx) {
+                const img = ctx.getImageData(0, 0, this.width, this.height);
+                cctx.putImageData(img, 0, 0);
+                return origConvertToBlob.apply(clone, arguments);
+              }
+            }
+          } catch {}
+          return origConvertToBlob.apply(this, arguments);
+        },
+      }.convertToBlob;
+      maskNative(patchedConvertToBlob, 'convertToBlob', 0);
+      try {
+        Object.defineProperty(OffscreenCanvas.prototype, 'convertToBlob', {
+          value: patchedConvertToBlob,
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
+
+    // 6. Deterministic AudioContext noise (getChannelData + copyFromChannel + AnalyserNode)
     if (typeof AudioBuffer !== 'undefined' && AudioBuffer.prototype.getChannelData) {
       const origGetChannelData = AudioBuffer.prototype.getChannelData;
       const origCopyFromChannel = AudioBuffer.prototype.copyFromChannel;
@@ -344,26 +535,33 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
       }
 
       try {
-        Object.defineProperty(AudioBuffer.prototype, 'getChannelData', {
-          value: maskNative(function () {
+        const patchedGetChannelData = {
+          getChannelData() {
             const data = origGetChannelData.apply(this, arguments);
             applyAudioNoise(data);
             return data;
-          }, 'getChannelData', 1),
+          },
+        }.getChannelData;
+        maskNative(patchedGetChannelData, 'getChannelData', 1);
+        Object.defineProperty(AudioBuffer.prototype, 'getChannelData', {
+          value: patchedGetChannelData,
           configurable: true,
           writable: true,
         });
 
         if (origCopyFromChannel) {
-          Object.defineProperty(AudioBuffer.prototype, 'copyFromChannel', {
-            value: maskNative(function (destination, channelNumber, bufferOffset) {
-              // Ensure underlying channel data has the same deterministic noise before copy
+          const patchedCopyFromChannel = {
+            copyFromChannel(destination, channelNumber) {
               try {
                 const ch = origGetChannelData.call(this, channelNumber);
                 applyAudioNoise(ch);
               } catch {}
               return origCopyFromChannel.apply(this, arguments);
-            }, 'copyFromChannel', 2),
+            },
+          }.copyFromChannel;
+          maskNative(patchedCopyFromChannel, 'copyFromChannel', 2);
+          Object.defineProperty(AudioBuffer.prototype, 'copyFromChannel', {
+            value: patchedCopyFromChannel,
             configurable: true,
             writable: true,
           });
@@ -374,67 +572,22 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
     if (typeof AnalyserNode !== 'undefined' && AnalyserNode.prototype.getFloatFrequencyData) {
       const origGetFloatFreq = AnalyserNode.prototype.getFloatFrequencyData;
       const freqOffset = ((cfg.noiseSeed % 200) - 100) * 1e-4;
+      const patchedGetFloatFreq = {
+        getFloatFrequencyData(array) {
+          const res = origGetFloatFreq.apply(this, arguments);
+          if (array && array.length > 0) {
+            const step = Math.max(1, Math.floor(array.length / 16));
+            for (let i = 0; i < array.length; i += step) {
+              if (Number.isFinite(array[i])) array[i] = array[i] + freqOffset;
+            }
+          }
+          return res;
+        },
+      }.getFloatFrequencyData;
+      maskNative(patchedGetFloatFreq, 'getFloatFrequencyData', 1);
       try {
         Object.defineProperty(AnalyserNode.prototype, 'getFloatFrequencyData', {
-          value: maskNative(function (array) {
-            const res = origGetFloatFreq.apply(this, arguments);
-            if (array && array.length > 0) {
-              const step = Math.max(1, Math.floor(array.length / 16));
-              for (let i = 0; i < array.length; i += step) {
-                if (Number.isFinite(array[i])) array[i] = array[i] + freqOffset;
-              }
-            }
-            return res;
-          }, 'getFloatFrequencyData', 1),
-          configurable: true,
-          writable: true,
-        });
-      } catch {}
-    }
-
-    // 7. Dedicated Worker stealth injection (blob: and same-origin classic workers)
-    if (typeof window.Worker === 'function') {
-      const OrigWorker = window.Worker;
-      const workerPreamble = '(() => {' +
-        'const c=' + JSON.stringify({
-          hwc: cfg.hardwareConcurrency,
-          mem: cfg.deviceMemory,
-          plat: cfg.platform,
-          langs: cfg.languages,
-          gv: cfg.gpuVendor,
-          gr: cfg.gpuRenderer,
-        }) + ';' +
-        'const np=Object.getPrototypeOf(self.navigator);' +
-        'const dg=(o,p,v)=>{try{Object.defineProperty(o,p,{get:()=>v,enumerable:true,configurable:true})}catch{}};' +
-        'dg(np,"hardwareConcurrency",c.hwc);' +
-        'dg(np,"deviceMemory",c.mem);' +
-        'dg(np,"platform",c.plat);' +
-        'dg(np,"languages",Object.freeze(c.langs));' +
-        'dg(np,"language",c.langs[0]||"en-US");' +
-        'const pw=(p)=>{if(!p||!p.getParameter)return;const o=p.getParameter;p.getParameter=function(k){if(k===37445)return c.gv;if(k===37446)return c.gr;return o.apply(this,arguments);};};' +
-        'if(typeof WebGLRenderingContext!=="undefined")pw(WebGLRenderingContext.prototype);' +
-        'if(typeof WebGL2RenderingContext!=="undefined")pw(WebGL2RenderingContext.prototype);' +
-        '})();\\n';
-
-      const PatchedWorker = maskNative(function Worker(scriptURL, options) {
-        try {
-          const isModule = options && options.type === 'module';
-          const urlStr = typeof scriptURL === 'string' ? scriptURL : String(scriptURL);
-          if (!isModule && (urlStr.startsWith('blob:') || urlStr.startsWith(location.origin) || urlStr.startsWith('/'))) {
-            const absUrl = new URL(urlStr, location.href).href;
-            const wrappedCode = workerPreamble + 'importScripts(' + JSON.stringify(absUrl) + ');';
-            const wrappedBlob = new Blob([wrappedCode], { type: 'application/javascript' });
-            const wrappedUrl = URL.createObjectURL(wrappedBlob);
-            return new OrigWorker(wrappedUrl, options);
-          }
-        } catch {}
-        return new OrigWorker(scriptURL, options);
-      }, 'Worker', 1);
-
-      PatchedWorker.prototype = OrigWorker.prototype;
-      try {
-        Object.defineProperty(window, 'Worker', {
-          value: PatchedWorker,
+          value: patchedGetFloatFreq,
           configurable: true,
           writable: true,
         });

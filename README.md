@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45" />
   <img src="https://img.shields.io/badge/Node.js-24%20(node%3Asqlite)-339933?logo=node.js&logoColor=white" alt="Node 24" />
   <img src="https://img.shields.io/badge/Engines-Chromium%20%2B%20Camoufox-6366f1" alt="Dual Engine" />
-  <img src="https://img.shields.io/badge/Live%20Audit-14%2F14%20Passed-10b981" alt="Live Audit 14/14" />
+  <img src="https://img.shields.io/badge/Live%20Audit-16%2F16%20Passed-10b981" alt="Live Audit 16/16" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
@@ -43,7 +43,7 @@ Commercial antidetect browsers (**Dolphin Anty**, **AdsPower**, **GoLogin**, **O
 
 ---
 
-## Verified Antidetect Protection (14/14 Live Audit Checks)
+## Verified Antidetect Protection (16/16 Adversarial Live Audit Checks)
 
 VeilBrowser includes an automated live runtime audit (`scripts/live-audit.js`) that launches real Chrome and verifies every modern anti-bot vector in the page's **MAIN world**:
 
@@ -119,7 +119,7 @@ Generates a portable Windows build at `dist/VeilBrowser/VeilBrowser.exe` (with e
 # Unit & integration tests (DB, crypto, proxy parser, tunnel, ZIP backup, crash recovery)
 npm test
 
-# Live runtime antidetect audit against real Chrome (14/14 checks in MAIN world)
+# Live runtime adversarial antidetect audit against real Chrome (16/16 checks in MAIN world, CSP Workers & target="_blank")
 node scripts/live-audit.js
 ```
 

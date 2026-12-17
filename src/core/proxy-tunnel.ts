@@ -24,6 +24,10 @@ function buildBasicAuthHeader(username?: string | null, password?: string | null
   return `Basic ${token}`;
 }
 
+function formatHostPort(host: string, port: number): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
 async function openUpstreamSocket(
   upstream: UpstreamProxy,
   targetHost: string,
@@ -48,17 +52,18 @@ async function openUpstreamSocket(
     return socket;
   }
 
-  // HTTP / HTTPS upstream proxy via CONNECT tunnel
+  // HTTP / HTTPS upstream proxy via CONNECT tunnel (bracket IPv6 literals)
   return new Promise((resolve, reject) => {
     const authHeader = buildBasicAuthHeader(upstream.username, upstream.password);
     const reqFn = upstream.protocol === 'https' ? https.request : http.request;
+    const hostPort = formatHostPort(targetHost, targetPort);
     const req = reqFn({
       host: upstream.host,
       port: upstream.port,
       method: 'CONNECT',
-      path: `${targetHost}:${targetPort}`,
+      path: hostPort,
       headers: {
-        Host: `${targetHost}:${targetPort}`,
+        Host: hostPort,
         ...(authHeader ? { 'Proxy-Authorization': authHeader } : {}),
       },
       timeout: 15000,
@@ -111,19 +116,31 @@ export function startLocalProxyTunnel(upstream: UpstreamProxy): Promise<LocalPro
             const pathAndQuery = `${parsedUrl.pathname}${parsedUrl.search}`;
             const headersLines: string[] = [];
             for (const [k, v] of Object.entries(clientReq.headers)) {
-              if (!v || k.toLowerCase() === 'proxy-connection') continue;
+              const lk = k.toLowerCase();
+              if (!v || lk === 'proxy-connection' || lk === 'connection') continue;
               headersLines.push(`${k}: ${Array.isArray(v) ? v.join(', ') : v}`);
             }
             const rawReq =
               `${clientReq.method} ${pathAndQuery} HTTP/1.1\r\n` +
               headersLines.join('\r\n') +
               '\r\nConnection: close\r\n\r\n';
-            upSocket.write(rawReq);
-            clientReq.pipe(upSocket);
-            upSocket.pipe(clientRes.socket!);
+            const clientSock = clientRes.socket;
+            if (!clientSock || clientSock.destroyed) {
+              upSocket.destroy();
+              return;
+            }
+            let piped = false;
             upSocket.on('error', () => {
-              if (!clientRes.headersSent) clientRes.writeHead(502).end('Bad Gateway');
+              if (!piped && !clientRes.headersSent) {
+                clientRes.writeHead(502).end('Bad Gateway');
+              } else {
+                clientSock.destroy();
+              }
             });
+            upSocket.write(rawReq);
+            piped = true;
+            clientReq.pipe(upSocket);
+            upSocket.pipe(clientSock);
           })
           .catch(() => {
             if (!clientRes.headersSent) clientRes.writeHead(502).end('Proxy Upstream Error');
@@ -154,6 +171,10 @@ export function startLocalProxyTunnel(upstream: UpstreamProxy): Promise<LocalPro
         }
       );
 
+      proxyReq.on('timeout', () => {
+        proxyReq.destroy(new Error('Upstream proxy request timeout'));
+      });
+
       proxyReq.on('error', () => {
         if (!clientRes.headersSent) clientRes.writeHead(502).end('Upstream Proxy Error');
       });
@@ -163,6 +184,11 @@ export function startLocalProxyTunnel(upstream: UpstreamProxy): Promise<LocalPro
 
     // HTTPS CONNECT tunneling (supports IPv4, hostnames, and IPv6 literals like [2001:db8::1]:443)
     server.on('connect', (req, clientSocket, head) => {
+      // Attach error handler immediately to prevent unhandled ECONNRESET crashing the runner
+      clientSocket.on('error', () => {
+        if (!clientSocket.destroyed) clientSocket.destroy();
+      });
+
       const rawUrl = req.url || '';
       const lastColon = rawUrl.lastIndexOf(':');
       const rawHost = lastColon > 0 ? rawUrl.slice(0, lastColon) : rawUrl;
@@ -173,6 +199,10 @@ export function startLocalProxyTunnel(upstream: UpstreamProxy): Promise<LocalPro
 
       openUpstreamSocket(upstream, targetHost, targetPort)
         .then((upSocket) => {
+          if (clientSocket.destroyed) {
+            upSocket.destroy();
+            return;
+          }
           sockets.add(upSocket);
           sockets.add(clientSocket as net.Socket);
           const cleanup = () => {
@@ -193,8 +223,10 @@ export function startLocalProxyTunnel(upstream: UpstreamProxy): Promise<LocalPro
           clientSocket.on('error', () => upSocket.destroy());
         })
         .catch(() => {
-          clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
-          clientSocket.destroy();
+          if (!clientSocket.destroyed) {
+            clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+            clientSocket.destroy();
+          }
         });
     });
 

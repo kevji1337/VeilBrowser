@@ -44,6 +44,20 @@ const FALLBACK_GPUS: Record<OsType, Array<{ vendor: string; renderer: string }>>
   ],
 };
 
+const FALLBACK_GPUS_FIREFOX: Record<OsType, Array<{ vendor: string; renderer: string }>> = {
+  windows: [
+    { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0), or similar' },
+    { vendor: 'Google Inc. (Intel)', renderer: 'ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0), or similar' },
+    { vendor: 'Google Inc. (AMD)', renderer: 'ANGLE (AMD, AMD Radeon RX 6600 XT Direct3D11 vs_5_0 ps_5_0), or similar' },
+  ],
+  macos: [
+    { vendor: 'Apple', renderer: 'Apple M1, or similar' },
+  ],
+  linux: [
+    { vendor: 'Intel', renderer: 'Mesa Intel(R) UHD Graphics 630 (CFL GT2)' },
+  ],
+};
+
 export function summarizeFingerprint(fp: StoredFingerprint): FingerprintSummary {
   return {
     userAgent: fp.userAgent || '',
@@ -80,11 +94,14 @@ export function generateStableFingerprint(
   const generated = generator.getFingerprint();
   const fp = generated.fingerprint;
 
-  const fallbackPool = FALLBACK_GPUS[os] || FALLBACK_GPUS.windows;
+  const fallbackMap = engine === 'camoufox' ? FALLBACK_GPUS_FIREFOX : FALLBACK_GPUS;
+  const fallbackPool = fallbackMap[os] || fallbackMap.windows;
   const fallbackGpu = fallbackPool[crypto.randomInt(0, fallbackPool.length)];
   const rawRenderer = fp.videoCard?.renderer || '';
   const gpuMatchesOs =
-    os === 'windows'
+    engine === 'camoufox'
+      ? false // Always use Firefox-formatted WebGL strings for Camoufox consistency
+      : os === 'windows'
       ? /Direct3D11|D3D11/i.test(rawRenderer)
       : os === 'macos'
       ? /Apple|Metal/i.test(rawRenderer)

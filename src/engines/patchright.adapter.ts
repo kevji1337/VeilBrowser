@@ -1,8 +1,12 @@
 import net from 'node:net';
-import { chromium, type BrowserContext, type Page } from 'patchright';
+import { chromium, type BrowserContext } from 'patchright';
 import type { GeoInfo, OsType, ProfileLaunchOpts } from '../shared/types';
 import type { StoredFingerprint } from '../core/fingerprint';
-import { buildChromiumStealthScript, buildStealthPayload } from './chromium-stealth';
+import {
+  buildChromiumStealthScript,
+  buildStealthPayload,
+  buildWorkerStealthScript,
+} from './chromium-stealth';
 
 export interface ChromiumLaunchInput {
   userDataDir: string;
@@ -36,25 +40,19 @@ function getFreePort(): Promise<number> {
   });
 }
 
-function buildAcceptLanguageHeader(languages: string[]): string {
-  const uniq = Array.from(new Set(languages.filter(Boolean)));
-  if (uniq.length === 0) return 'en-US,en;q=0.9';
-  return uniq
-    .map((lang, idx) => {
-      if (idx === 0) return lang;
-      const q = Math.max(0.5, Number((1 - idx * 0.1).toFixed(1)));
-      return `${lang};q=${q}`;
-    })
-    .join(',');
+interface BrandVersion {
+  brand: string;
+  version: string;
 }
 
 function buildUserAgentOverride(
   fp: StoredFingerprint,
   realChromeFullVersion: string,
-  languages: string[]
+  languages: string[],
+  nativeBrands?: BrandVersion[],
+  nativeFullVersionList?: BrandVersion[]
 ) {
   const major = realChromeFullVersion.split('.')[0] || '136';
-  // Sync Chrome major version in UA with the actual installed Chrome binary so UA === Sec-CH-UA
   const syncedUa = fp.userAgent.replace(/Chrome\/\d+\.\d+\.\d+\.\d+/i, `Chrome/${major}.0.0.0`);
 
   const os: OsType = fp.os || 'windows';
@@ -62,22 +60,34 @@ function buildUserAgentOverride(
   const chPlatformVersion = os === 'macos' ? '14.5.0' : os === 'linux' ? '6.8.0' : '15.0.0';
   const chArch = os === 'macos' ? 'arm' : 'x86';
 
+  const brands: BrandVersion[] =
+    nativeBrands && nativeBrands.length >= 2
+      ? nativeBrands
+      : [
+          { brand: 'Google Chrome', version: major },
+          { brand: 'Not/A)Brand', version: '8' },
+          { brand: 'Chromium', version: major },
+        ];
+
+  const fullVersionList: BrandVersion[] =
+    nativeFullVersionList && nativeFullVersionList.length >= 2
+      ? nativeFullVersionList
+      : [
+          { brand: 'Google Chrome', version: realChromeFullVersion },
+          { brand: 'Not/A)Brand', version: '8.0.0.0' },
+          { brand: 'Chromium', version: realChromeFullVersion },
+        ];
+
   return {
     userAgent: syncedUa,
     // CDP Emulation.setUserAgentOverride expects plain comma-separated codes and adds ;q= weights natively
     acceptLanguage: Array.from(new Set(languages.filter(Boolean))).join(','),
-    platform: fp.navigator.platform || (os === 'macos' ? 'MacIntel' : os === 'linux' ? 'Linux x86_64' : 'Win32'),
+    platform:
+      fp.navigator.platform ||
+      (os === 'macos' ? 'MacIntel' : os === 'linux' ? 'Linux x86_64' : 'Win32'),
     userAgentMetadata: {
-      brands: [
-        { brand: 'Not/A)Brand', version: '24' },
-        { brand: 'Chromium', version: major },
-        { brand: 'Google Chrome', version: major },
-      ],
-      fullVersionList: [
-        { brand: 'Not/A)Brand', version: '24.0.0.0' },
-        { brand: 'Chromium', version: realChromeFullVersion },
-        { brand: 'Google Chrome', version: realChromeFullVersion },
-      ],
+      brands,
+      fullVersionList,
       fullVersion: realChromeFullVersion,
       platform: chPlatform,
       platformVersion: chPlatformVersion,
@@ -90,6 +100,126 @@ function buildUserAgentOverride(
   };
 }
 
+/**
+ * Connects directly to Chromium's browser-level CDP WebSocket (using Node 24 built-in WebSocket)
+ * and enables Target.setAutoAttach({ waitForDebuggerOnStart: true, flatten: true }).
+ * Every new page, target="_blank", window.open(), iframe, Dedicated Worker, and SharedWorker
+ * receives stealth + UA/Client Hints overrides BEFORE any JS or first HTTP request runs!
+ */
+async function attachBrowserLevelStealth(
+  cdpPort: number,
+  stealthScript: string,
+  workerStealthScript: string,
+  uaOverride: Record<string, unknown>
+): Promise<{ close: () => void }> {
+  const versionRes = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
+  const versionJson = (await versionRes.json()) as { webSocketDebuggerUrl?: string };
+  const wsUrl = versionJson.webSocketDebuggerUrl;
+  if (!wsUrl) throw new Error('Missing webSocketDebuggerUrl from CDP');
+
+  const ws = new WebSocket(wsUrl);
+  let nextId = 1;
+  const pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>();
+
+  const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) =>
+    new Promise<any>((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        return reject(new Error('CDP WebSocket closed'));
+      }
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      const msg: Record<string, unknown> = { id, method, params };
+      if (sessionId) msg.sessionId = sessionId;
+      ws.send(JSON.stringify(msg));
+    });
+
+  const handleAttachedTarget = (
+    sessionId: string,
+    targetType: string,
+    waitingForDebugger: boolean
+  ) => {
+    // CDP processes messages on a sessionId strictly FIFO — fire commands then resume with zero deadlock risk
+    if (targetType === 'page' || targetType === 'iframe') {
+      send('Page.enable', {}, sessionId).catch(() => {});
+      send('Page.addScriptToEvaluateOnNewDocument', { source: stealthScript }, sessionId).catch(() => {});
+      send('Emulation.setUserAgentOverride', uaOverride, sessionId).catch(() => {});
+      if (waitingForDebugger) {
+        send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+      }
+      // Attach to child dedicated workers (non-blocking, after resume)
+      send(
+        'Target.setAutoAttach',
+        {
+          autoAttach: true,
+          waitForDebuggerOnStart: true,
+          flatten: true,
+          filter: [{ type: 'worker', exclude: false }],
+        },
+        sessionId
+      ).catch(() => {});
+      return;
+    }
+    if (targetType === 'worker' || targetType === 'shared_worker') {
+      send('Emulation.setUserAgentOverride', uaOverride, sessionId).catch(() => {});
+      send('Runtime.evaluate', { expression: workerStealthScript }, sessionId).catch(() => {});
+    }
+    if (waitingForDebugger) {
+      send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+    }
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    ws.addEventListener('open', () => resolve(), { once: true });
+    ws.addEventListener('error', (e) => reject(e), { once: true });
+  });
+
+  ws.addEventListener('message', (ev) => {
+    let data: any;
+    try {
+      data = JSON.parse(String(ev.data));
+    } catch {
+      return;
+    }
+    if (typeof data.id === 'number') {
+      const p = pending.get(data.id);
+      if (p) {
+        pending.delete(data.id);
+        if (data.error) p.reject(new Error(data.error.message || 'CDP error'));
+        else p.resolve(data.result);
+      }
+      return;
+    }
+    if (data.method === 'Target.attachedToTarget' && data.params) {
+      const { sessionId, targetInfo, waitingForDebugger } = data.params;
+      if (sessionId && targetInfo?.type) {
+        handleAttachedTarget(sessionId, targetInfo.type, Boolean(waitingForDebugger));
+      }
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    for (const p of pending.values()) p.reject(new Error('CDP WebSocket closed'));
+    pending.clear();
+  });
+
+  // Enable auto-attach at browser level (also attaches to all existing page targets!)
+  await send('Target.setAutoAttach', {
+    autoAttach: true,
+    waitForDebuggerOnStart: true,
+    flatten: true,
+  });
+
+  return {
+    close: () => {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
 export async function launchChromiumProfile(
   input: ChromiumLaunchInput
 ): Promise<ChromiumLaunchResult> {
@@ -98,7 +228,6 @@ export async function launchChromiumProfile(
   const maxH = input.fingerprint.screen.availHeight || input.fingerprint.screen.height || 1040;
   const requestedW = input.launchOpts.window?.[0] || Math.min(1360, maxW);
   const requestedH = input.launchOpts.window?.[1] || Math.min(820, maxH);
-  // Guarantee initial window never exceeds spoofed screen avail dimensions
   const winW = Math.min(requestedW, maxW);
   const winH = Math.min(requestedH, maxH);
 
@@ -139,11 +268,8 @@ export async function launchChromiumProfile(
       '--enable-automation',
       '--disable-blink-features=AutomationControlled',
     ],
-    viewport: null, // real window size for headful authenticity
+    viewport: null,
     locale,
-    extraHTTPHeaders: {
-      'Accept-Language': buildAcceptLanguageHeader(stealthPayload.languages),
-    },
     ...(timezoneId ? { timezoneId } : {}),
     // Never pre-grant geolocation globally (avoids Playwright 'granted' permission fingerprint)
     ...(geolocation ? { geolocation } : {}),
@@ -162,10 +288,13 @@ export async function launchChromiumProfile(
   }
 
   const stealthScript = buildChromiumStealthScript(stealthPayload);
-  await context.addInitScript(stealthScript);
+  const workerStealthScript = buildWorkerStealthScript(stealthPayload);
 
-  // Read real installed Chrome version via CDP and synchronize UA + Sec-CH-UA + Accept-Language
+  // Read real installed Chrome version & authentic GREASE brands via CDP / firstPage
   let realChromeVersion = '136.0.0.0';
+  let nativeBrands: BrandVersion[] | undefined;
+  let nativeFullVersionList: BrandVersion[] | undefined;
+
   const firstPage = context.pages()[0] || (await context.newPage());
   try {
     const cdp = await context.newCDPSession(firstPage);
@@ -173,34 +302,59 @@ export async function launchChromiumProfile(
     const match = ver.product?.match(/\/(\d+\.\d+\.\d+\.\d+)/);
     if (match) realChromeVersion = match[1];
   } catch {
-    // fallback to default version
+    // fallback
+  }
+
+  try {
+    const nativeCh = await firstPage.evaluate(async () => {
+      const uad = (navigator as any).userAgentData;
+      if (!uad) return null;
+      const high = await uad.getHighEntropyValues(['fullVersionList']);
+      return {
+        brands: Array.isArray(uad.brands) ? uad.brands : undefined,
+        fullVersionList: Array.isArray(high?.fullVersionList) ? high.fullVersionList : undefined,
+      };
+    });
+    if (nativeCh?.brands) nativeBrands = nativeCh.brands;
+    if (nativeCh?.fullVersionList) nativeFullVersionList = nativeCh.fullVersionList;
+  } catch {
+    // fallback to formula
   }
 
   const uaOverride = buildUserAgentOverride(
     input.fingerprint,
     realChromeVersion,
-    stealthPayload.languages
+    stealthPayload.languages,
+    nativeBrands,
+    nativeFullVersionList
   );
 
-  // In Patchright, use CDP Page.enable + Page.addScriptToEvaluateOnNewDocument
-  // so stealth patches execute in the page's MAIN world on every document & iframe!
-  const applyCdpOverrides = async (page: Page) => {
+  // Attach browser-level CDP auto-attach (zero race condition on target="_blank", new tabs, and Workers!)
+  let browserCdp: { close: () => void } | null = null;
+  try {
+    browserCdp = await attachBrowserLevelStealth(
+      cdpPort,
+      stealthScript,
+      workerStealthScript,
+      uaOverride
+    );
+    context.on('close', () => {
+      browserCdp?.close();
+    });
+  } catch (err) {
+    console.error('[patchright] browser-level CDP attach failed:', err);
+    // Fallback to per-page CDP if browser WebSocket fails
     try {
-      const cdp = await context.newCDPSession(page);
+      const cdp = await context.newCDPSession(firstPage);
       await cdp.send('Page.enable');
       await Promise.all([
         cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: stealthScript }),
         cdp.send('Emulation.setUserAgentOverride', uaOverride as any),
       ]);
     } catch {
-      // ignore closed pages or chrome:// pages
+      // ignore
     }
-  };
-
-  await applyCdpOverrides(firstPage);
-  context.on('page', (p) => {
-    applyCdpOverrides(p);
-  });
+  }
 
   // Restore previously open tabs, or open configured start URL / normal Chrome New Tab
   const urlsToOpen =
