@@ -1,23 +1,40 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { rcedit } = require('rcedit');
+
+function resizePngWindows(srcPng, dstPng, size) {
+  const script = `
+Add-Type -AssemblyName System.Drawing
+$src = [System.Drawing.Image]::FromFile('${srcPng.replace(/'/g, "''")}')
+$bmp = New-Object System.Drawing.Bitmap(${size}, ${size})
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+$g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+$g.DrawImage($src, 0, 0, ${size}, ${size})
+$bmp.Save('${dstPng.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose(); $bmp.Dispose(); $src.Dispose()
+`;
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', script]);
+}
 
 async function generateIcoIfNeeded(root) {
   const pngPath = path.join(root, 'public', 'avatar.png');
+  const png256Path = path.join(root, 'public', 'avatar-256.png');
+  const trayPath = path.join(root, 'public', 'tray-icon.png');
   const icoPath = path.join(root, 'public', 'avatar.ico');
   if (!fs.existsSync(pngPath)) return null;
 
-  const needGen =
-    !fs.existsSync(icoPath) ||
-    fs.statSync(pngPath).mtimeMs > fs.statSync(icoPath).mtimeMs;
+  // Always resize oversized PNG (e.g. 1254x1254) down to valid 256x256 & 32x32 Windows icons
+  resizePngWindows(pngPath, png256Path, 256);
+  resizePngWindows(pngPath, trayPath, 32);
 
-  if (needGen) {
-    const mod = await import('png-to-ico');
-    const pngToIco = mod.default || mod;
-    const buf = await pngToIco(pngPath);
-    fs.writeFileSync(icoPath, buf);
-    console.log('[pack] Generated public/avatar.ico');
-  }
+  const mod = await import('png-to-ico');
+  const pngToIco = mod.default || mod;
+  const buf = await pngToIco(png256Path);
+  fs.writeFileSync(icoPath, buf);
+  console.log('[pack] Generated 256x256 public/avatar.ico & 32x32 public/tray-icon.png');
   return icoPath;
 }
 
@@ -123,12 +140,7 @@ async function main() {
 
       // Notify Windows Explorer to flush its icon cache
       try {
-        const { execFileSync } = require('node:child_process');
-        execFileSync('powershell.exe', [
-          '-NoProfile',
-          '-Command',
-          'Add-Type -Namespace Win32 -Name Shell -MemberDefinition "[DllImport(\\"shell32.dll\\")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);"; [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)',
-        ]);
+        execFileSync('ie4uinit.exe', ['-show']);
       } catch {
         // non-fatal
       }

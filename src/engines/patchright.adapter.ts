@@ -11,6 +11,7 @@ export interface ChromiumLaunchInput {
   geo: GeoInfo | null;
   localProxyUrl: string | null;
   extensionPaths: string[];
+  savedTabs?: string[];
   headless?: boolean;
 }
 
@@ -100,10 +101,20 @@ export async function launchChromiumProfile(
   );
   await context.addInitScript(stealthScript);
 
-  // Open configured start URL, or normal Chrome New Tab instead of blank about:blank
-  const targetUrl = input.launchOpts.startUrl || 'chrome://newtab';
-  const page = context.pages()[0] || (await context.newPage());
-  page.goto(targetUrl).catch(() => {});
+  // Restore previously open tabs, or open configured start URL / normal Chrome New Tab
+  const urlsToOpen =
+    input.savedTabs && input.savedTabs.length > 0
+      ? input.savedTabs
+      : [input.launchOpts.startUrl || 'chrome://newtab'];
+
+  const firstPage = context.pages()[0] || (await context.newPage());
+  firstPage.goto(urlsToOpen[0]).catch(() => {});
+  for (let i = 1; i < urlsToOpen.length; i++) {
+    context
+      .newPage()
+      .then((p) => p.goto(urlsToOpen[i]).catch(() => {}))
+      .catch(() => {});
+  }
 
   return { context, cdpPort };
 }

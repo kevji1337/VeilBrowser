@@ -66,11 +66,36 @@ async function main(): Promise<void> {
   let tunnel: LocalProxyTunnel | null = null;
   let context: BrowserContext | null = null;
   let controlServer: http.Server | null = null;
+  let tabsTimer: NodeJS.Timeout | null = null;
+  let tabsFilePath: string | null = null;
   let shuttingDown = false;
+
+  const persistOpenTabs = () => {
+    if (!context || !tabsFilePath) return;
+    try {
+      const urls = context
+        .pages()
+        .map((p) => p.url())
+        .filter(
+          (u) =>
+            u &&
+            (u.startsWith('http://') || u.startsWith('https://'))
+        );
+      fs.writeFileSync(tabsFilePath, JSON.stringify(urls, null, 2), 'utf8');
+    } catch {
+      // ignore if pages are already closing
+    }
+  };
 
   const finalize = async (status: 'stopped' | 'crashed', errorMessage?: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
+
+    if (tabsTimer) {
+      clearInterval(tabsTimer);
+      tabsTimer = null;
+    }
+    persistOpenTabs();
 
     try {
       if (context) {
@@ -126,6 +151,19 @@ async function main(): Promise<void> {
 
     const userDataDir = path.join(cfg.dataDir, profile.data_dir_rel);
     fs.mkdirSync(userDataDir, { recursive: true });
+    tabsFilePath = path.join(path.dirname(userDataDir), 'tabs.json');
+
+    let savedTabs: string[] = [];
+    if (fs.existsSync(tabsFilePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(tabsFilePath, 'utf8'));
+        if (Array.isArray(parsed)) {
+          savedTabs = parsed.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+        }
+      } catch {
+        // ignore corrupt tabs.json
+      }
+    }
 
     const fingerprint = JSON.parse(profile.fingerprint_json) as StoredFingerprint;
     const launchOpts = JSON.parse(profile.launch_opts_json || '{}') as ProfileLaunchOpts;
@@ -195,6 +233,7 @@ async function main(): Promise<void> {
         geo: resolvedGeo,
         localProxyUrl: tunnel ? tunnel.url : null,
         extensionPaths,
+        savedTabs,
         headless,
       });
       context = res.context as unknown as BrowserContext;
@@ -207,10 +246,14 @@ async function main(): Promise<void> {
         launchOpts,
         geo: resolvedGeo,
         proxy: upstreamProxy,
+        savedTabs,
         headless,
       });
       context = res.context;
     }
+
+    // Periodically snapshot open tabs so manual window close (X) also preserves tabs
+    tabsTimer = setInterval(persistOpenTabs, 3000);
 
     const now = Date.now();
     db.prepare(

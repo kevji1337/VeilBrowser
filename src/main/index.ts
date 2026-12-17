@@ -23,9 +23,11 @@ let isShuttingDown = false;
 const TRAY_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAQklEQVR42mNgGMbgPxL+TwyG6sGngZGBgWEU0BqM4qENqG7Ag4GBgYGBgZGBgYERk2FkYGBgZGBgYGSgIQAAAQ4C7hB5V48AAAAASUVORK5CYII=';
 
-function loadAppIcon(preferIco = false): Electron.NativeImage {
+function loadAppIcon(forTray = false): Electron.NativeImage {
   const appPath = app.getAppPath();
-  const files = preferIco ? ['avatar.ico', 'avatar.png'] : ['avatar.png', 'avatar.ico'];
+  const files = forTray
+    ? ['tray-icon.png', 'avatar-256.png', 'avatar.ico', 'avatar.png']
+    : ['avatar-256.png', 'avatar.ico', 'avatar.png'];
   const dirs = [
     path.join(appPath, 'public'),
     path.join(appPath, 'out', 'renderer'),

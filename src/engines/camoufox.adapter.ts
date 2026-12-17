@@ -11,6 +11,7 @@ export interface CamoufoxLaunchInput {
   launchOpts: ProfileLaunchOpts;
   geo: GeoInfo | null;
   proxy: UpstreamProxy | null;
+  savedTabs?: string[];
   headless?: boolean;
 }
 
@@ -45,9 +46,19 @@ export async function launchCamoufoxProfile(
 
   const context = await firefox.launchPersistentContext(input.userDataDir, opts as any);
 
-  const targetUrl = input.launchOpts.startUrl || 'about:newtab';
-  const page = context.pages()[0] || (await context.newPage());
-  page.goto(targetUrl).catch(() => {});
+  const urlsToOpen =
+    input.savedTabs && input.savedTabs.length > 0
+      ? input.savedTabs
+      : [input.launchOpts.startUrl || 'about:newtab'];
+
+  const firstPage = context.pages()[0] || (await context.newPage());
+  firstPage.goto(urlsToOpen[0]).catch(() => {});
+  for (let i = 1; i < urlsToOpen.length; i++) {
+    context
+      .newPage()
+      .then((p) => p.goto(urlsToOpen[i]).catch(() => {}))
+      .catch(() => {});
+  }
 
   return { context };
 }
