@@ -45,10 +45,9 @@ export async function launchCamoufoxProfile(
 
   const context = await firefox.launchPersistentContext(input.userDataDir, opts as any);
 
-  if (input.launchOpts.startUrl) {
-    const page = context.pages()[0] || (await context.newPage());
-    page.goto(input.launchOpts.startUrl).catch(() => {});
-  }
+  const targetUrl = input.launchOpts.startUrl || 'about:newtab';
+  const page = context.pages()[0] || (await context.newPage());
+  page.goto(targetUrl).catch(() => {});
 
   return { context };
 }

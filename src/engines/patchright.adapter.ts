@@ -48,7 +48,6 @@ export async function launchChromiumProfile(
     `--remote-debugging-port=${cdpPort}`,
     '--remote-debugging-address=127.0.0.1',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-    '--disable-blink-features=AutomationControlled',
     `--window-size=${winW},${winH}`,
     '--no-first-run',
     '--no-default-browser-check',
@@ -97,11 +96,10 @@ export async function launchChromiumProfile(
   );
   await context.addInitScript(stealthScript);
 
-  // Open start URL if configured and first tab is blank
-  if (input.launchOpts.startUrl) {
-    const page = context.pages()[0] || (await context.newPage());
-    page.goto(input.launchOpts.startUrl).catch(() => {});
-  }
+  // Open configured start URL, or normal Chrome New Tab instead of blank about:blank
+  const targetUrl = input.launchOpts.startUrl || 'chrome://newtab';
+  const page = context.pages()[0] || (await context.newPage());
+  page.goto(targetUrl).catch(() => {});
 
   return { context, cdpPort };
 }
