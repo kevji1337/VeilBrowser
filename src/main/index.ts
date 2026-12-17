@@ -16,22 +16,30 @@ import { startLocalApiServer } from '../api/http-server';
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let apiServer: http.Server | null = null;
-let isQuitting = false;
+let processManager: ProcessManager | null = null;
+let isShuttingDown = false;
 
 // 16x16 indigo square PNG icon (base64) for Windows system tray so no external icon file is required
 const TRAY_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAQklEQVR42mNgGMbgPxL+TwyG6sGngZGBgWEU0BqM4qENqG7Ag4GBgYGBgZGBgYERk2FkYGBgZGBgYGSgIQAAAQ4C7hB5V48AAAAASUVORK5CYII=';
 
-function loadAppIcon(): Electron.NativeImage {
-  const candidates = [
-    path.join(__dirname, '../../public/avatar.png'),
-    path.join(__dirname, '../renderer/avatar.png'),
-    path.resolve(process.cwd(), 'public', 'avatar.png'),
+function loadAppIcon(preferIco = false): Electron.NativeImage {
+  const appPath = app.getAppPath();
+  const files = preferIco ? ['avatar.ico', 'avatar.png'] : ['avatar.png', 'avatar.ico'];
+  const dirs = [
+    path.join(appPath, 'public'),
+    path.join(appPath, 'out', 'renderer'),
+    path.join(__dirname, '../../public'),
+    path.join(__dirname, '../renderer'),
+    path.resolve(process.cwd(), 'public'),
   ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      const img = nativeImage.createFromPath(p);
-      if (!img.isEmpty()) return img;
+  for (const dir of dirs) {
+    for (const file of files) {
+      const p = path.join(dir, file);
+      if (fs.existsSync(p)) {
+        const img = nativeImage.createFromPath(p);
+        if (!img.isEmpty()) return img;
+      }
     }
   }
   return nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
@@ -44,7 +52,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 600,
     title: 'VeilBrowser — Antidetect Profile Manager',
-    icon: loadAppIcon(),
+    icon: loadAppIcon(true),
     backgroundColor: '#09090b',
     autoHideMenuBar: true,
     webPreferences: {
@@ -64,16 +72,13 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
-  mainWindow.on('close', (e) => {
-    if (!isQuitting && tray) {
-      e.preventDefault();
-      mainWindow?.hide();
-    }
+  mainWindow.on('closed', () => {
+    mainWindow = null;
   });
 }
 
 function setupTray(pm: ProcessManager): void {
-  const icon = loadAppIcon().resize({ width: 16, height: 16 });
+  const icon = loadAppIcon(true);
   tray = new Tray(icon);
   tray.setToolTip('VeilBrowser — Антидетект-профили');
 
@@ -81,6 +86,7 @@ function setupTray(pm: ProcessManager): void {
     {
       label: 'Открыть VeilBrowser',
       click: () => {
+        if (!mainWindow) createWindow();
         mainWindow?.show();
         mainWindow?.focus();
       },
@@ -93,9 +99,8 @@ function setupTray(pm: ProcessManager): void {
     },
     { type: 'separator' },
     {
-      label: 'Выход',
+      label: 'Выход (закрыть все профили)',
       click: () => {
-        isQuitting = true;
         app.quit();
       },
     },
@@ -103,6 +108,7 @@ function setupTray(pm: ProcessManager): void {
 
   tray.setContextMenu(menu);
   tray.on('double-click', () => {
+    if (!mainWindow) createWindow();
     mainWindow?.show();
     mainWindow?.focus();
   });
@@ -205,6 +211,7 @@ app.whenReady().then(async () => {
   const cfg = getConfig();
   const db = getDb();
   const pm = new ProcessManager(db);
+  processManager = pm;
 
   await pm.reconcile();
   registerIpcHandlers(pm);
@@ -218,14 +225,31 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on('before-quit', () => {
-  isQuitting = true;
-  apiServer?.close();
-  closeDb();
+app.on('before-quit', (e) => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  e.preventDefault();
+
+  (async () => {
+    try {
+      if (processManager) {
+        // Gracefully save cookies/IndexedDB and close every running profile first
+        await processManager.stopAll();
+      }
+    } catch {
+      // ignore shutdown errors
+    } finally {
+      tray?.destroy();
+      tray = null;
+      apiServer?.close();
+      closeDb();
+      app.exit(0);
+    }
+  })();
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && isQuitting) {
+  if (process.platform !== 'darwin') {
     app.quit();
   }
 });

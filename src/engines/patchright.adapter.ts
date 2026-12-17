@@ -69,7 +69,11 @@ export async function launchChromiumProfile(
   const baseOptions: any = {
     headless: Boolean(input.headless),
     chromiumSandbox: true,
-    ignoreDefaultArgs: ['--no-sandbox', '--enable-automation'],
+    ignoreDefaultArgs: [
+      '--no-sandbox',
+      '--enable-automation',
+      '--disable-blink-features=AutomationControlled',
+    ],
     viewport: null, // use real window size for headful authenticity
     userAgent: input.fingerprint.userAgent,
     locale,

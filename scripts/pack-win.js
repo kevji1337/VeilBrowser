@@ -120,6 +120,18 @@ async function main() {
         'product-version': pkg.version,
       });
       console.log('[pack] Embedded avatar.ico into VeilBrowser.exe');
+
+      // Notify Windows Explorer to flush its icon cache
+      try {
+        const { execFileSync } = require('node:child_process');
+        execFileSync('powershell.exe', [
+          '-NoProfile',
+          '-Command',
+          'Add-Type -Namespace Win32 -Name Shell -MemberDefinition "[DllImport(\\"shell32.dll\\")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);"; [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)',
+        ]);
+      } catch {
+        // non-fatal
+      }
     }
   } else if (icoPath) {
     console.log('[pack] Note: close VeilBrowser.exe and re-run npm run pack:win to update the .exe icon.');
