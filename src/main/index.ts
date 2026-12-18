@@ -181,12 +181,26 @@ function registerIpcHandlers(pm: ProcessManager): void {
 
   // Proxies
   ipcMain.handle('proxies:list', () => proxiesRepo.list());
-  ipcMain.handle('proxies:create', (_e, input) => proxiesRepo.create(input));
-  ipcMain.handle('proxies:bulkImport', (_e, text, protocol, rotationMode) =>
-    proxiesRepo.bulkImport(text, protocol, rotationMode)
-  );
+  ipcMain.handle('proxies:create', (_e, input) => {
+    const created = proxiesRepo.create(input);
+    proxiesRepo.check(created.id).catch(() => {});
+    return created;
+  });
+  ipcMain.handle('proxies:bulkImport', (_e, text, protocol, rotationMode) => {
+    const res = proxiesRepo.bulkImport(text, protocol, rotationMode);
+    if (res.created.length > 0) {
+      proxiesRepo
+        .checkMany(
+          res.created.map((p) => p.id),
+          5
+        )
+        .catch(() => {});
+    }
+    return res;
+  });
   ipcMain.handle('proxies:delete', (_e, id) => proxiesRepo.delete(id));
   ipcMain.handle('proxies:check', (_e, id) => proxiesRepo.check(id));
+  ipcMain.handle('proxies:checkAll', () => proxiesRepo.checkAll(5));
 
   // Extensions
   ipcMain.handle('extensions:list', () => scanExtensions(db));
@@ -219,6 +233,10 @@ app.whenReady().then(async () => {
   registerIpcHandlers(pm);
   setupTray(pm);
   createWindow();
+
+  // Auto-test all proxies on manager startup in background (non-blocking)
+  const startupProxiesRepo = new ProxiesRepo(db);
+  startupProxiesRepo.checkAll(5).catch(() => {});
 
   try {
     apiServer = await startLocalApiServer(db, pm, cfg.apiPort);

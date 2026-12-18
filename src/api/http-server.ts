@@ -121,15 +121,26 @@ export function startLocalApiServer(
       }
       if (m === 'POST' && p === '/api/proxies') {
         const body = await readJsonBody(req);
-        return sendJson(res, 201, proxiesRepo.create(body));
+        const created = proxiesRepo.create(body);
+        proxiesRepo.check(created.id).catch(() => {});
+        return sendJson(res, 201, created);
       }
       if (m === 'POST' && p === '/api/proxies/bulk-import') {
         const body = await readJsonBody(req);
-        return sendJson(
-          res,
-          201,
-          proxiesRepo.bulkImport(body.text || '', body.protocol || 'http', body.rotationMode || 'sticky')
+        const resImport = proxiesRepo.bulkImport(
+          body.text || '',
+          body.protocol || 'http',
+          body.rotationMode || 'sticky'
         );
+        if (resImport.created.length > 0) {
+          proxiesRepo
+            .checkMany(
+              resImport.created.map((x) => x.id),
+              5
+            )
+            .catch(() => {});
+        }
+        return sendJson(res, 201, resImport);
       }
       const proxyCheckMatch = p.match(/^\/api\/proxies\/([^/]+)\/check$/);
       if (proxyCheckMatch && m === 'POST') {

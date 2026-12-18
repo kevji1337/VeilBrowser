@@ -21,7 +21,7 @@ export function ProxiesView({ proxies, onRefresh, onNotify }: Props) {
     try {
       const res = await window.antyApi.proxies.bulkImport(bulkText, bulkProto, bulkRotation);
       onNotify(
-        `Добавлено прокси: ${res.created.length}` +
+        `Добавлено прокси: ${res.created.length} — запущена автопроверка...` +
           (res.failedLines.length ? ` (пропущено строк: ${res.failedLines.length})` : '')
       );
       setBulkText('');
@@ -49,10 +49,16 @@ export function ProxiesView({ proxies, onRefresh, onNotify }: Props) {
   };
 
   const checkAll = async () => {
-    for (const px of proxies) {
-      await checkOne(px.id);
+    setCheckingIds(new Set(proxies.map((p) => p.id)));
+    try {
+      await window.antyApi.proxies.checkAll();
+      onNotify('Проверка всех прокси завершена');
+      onRefresh();
+    } catch (err: any) {
+      onNotify(err?.message || 'Ошибка проверки прокси', 'err');
+    } finally {
+      setCheckingIds(new Set());
     }
-    onNotify('Проверка прокси завершена');
   };
 
   return (

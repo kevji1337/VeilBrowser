@@ -490,17 +490,42 @@ export function ProfilesView({
                     <td className="py-2.5 px-3">
                       {p.proxy ? (
                         <div>
-                          <div className="text-xs text-zinc-200 font-mono">
+                          <div className="flex items-center gap-1.5 text-xs text-zinc-200 font-mono">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                p.proxy.status === 'ok'
+                                  ? 'bg-emerald-400'
+                                  : p.proxy.status === 'dead'
+                                  ? 'bg-red-500'
+                                  : 'bg-amber-400 animate-pulse'
+                              }`}
+                              title={
+                                p.proxy.status === 'ok'
+                                  ? 'Прокси работает'
+                                  : p.proxy.status === 'dead'
+                                  ? 'Прокси недоступен'
+                                  : 'Идёт проверка прокси'
+                              }
+                            />
                             {p.proxy.protocol.toUpperCase()} {p.proxy.host}:{p.proxy.port}
                           </div>
                           <div className="text-[11px] text-zinc-400">
-                            {p.geoCountry || p.proxy.lastCountry || '—'}{' '}
-                            {p.geo?.city ? `· ${p.geo.city}` : ''}{' '}
-                            {p.geo?.ip ? `(${p.geo.ip})` : ''}
+                            {p.proxy.status === 'dead' ? (
+                              <span className="text-red-400">Прокси мёртв — запуск заблокирован</span>
+                            ) : (
+                              <>
+                                {p.geoCountry || p.proxy.lastCountry || 'Проверка...'}{' '}
+                                {p.geo?.city ? `· ${p.geo.city}` : ''}{' '}
+                                {p.geo?.ip ? `(${p.geo.ip})` : ''}
+                              </>
+                            )}
                           </div>
                         </div>
                       ) : (
-                        <span className="text-xs text-zinc-500">Без прокси (прямой IP)</span>
+                        <span className="inline-flex items-center gap-1.5 text-xs text-red-400/90">
+                          <span className="w-2 h-2 rounded-full bg-red-500" />
+                          Нет прокси (запуск заблокирован)
+                        </span>
                       )}
                     </td>
 

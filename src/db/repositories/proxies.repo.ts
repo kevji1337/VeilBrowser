@@ -156,4 +156,30 @@ export class ProxiesRepo {
 
     return this.getById(id)!;
   }
+
+  async checkMany(ids: string[], concurrency = 5): Promise<ProxyRecord[]> {
+    const queue = [...ids];
+    const results: ProxyRecord[] = [];
+    const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+      while (queue.length > 0) {
+        const id = queue.shift();
+        if (!id) break;
+        try {
+          results.push(await this.check(id));
+        } catch {
+          // ignore deleted proxy
+        }
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  }
+
+  async checkAll(concurrency = 5): Promise<ProxyRecord[]> {
+    const all = this.list();
+    return this.checkMany(
+      all.map((p) => p.id),
+      concurrency
+    );
+  }
 }

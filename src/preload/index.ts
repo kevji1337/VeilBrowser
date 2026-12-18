@@ -60,6 +60,7 @@ export const antyApi = {
       ipcRenderer.invoke('proxies:bulkImport', text, protocol, rotationMode),
     delete: (id: string): Promise<void> => ipcRenderer.invoke('proxies:delete', id),
     check: (id: string): Promise<ProxyRecord> => ipcRenderer.invoke('proxies:check', id),
+    checkAll: (): Promise<ProxyRecord[]> => ipcRenderer.invoke('proxies:checkAll'),
   },
   extensions: {
     list: (): Promise<ExtensionRecord[]> => ipcRenderer.invoke('extensions:list'),

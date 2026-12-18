@@ -172,47 +172,56 @@ async function main(): Promise<void> {
     let upstreamProxy: UpstreamProxy | null = null;
     let resolvedGeo: GeoInfo | null = savedGeo;
 
-    if (profile.proxy_id) {
-      const pRow = db.prepare('SELECT * FROM proxies WHERE id = ?').get(profile.proxy_id) as any;
-      if (pRow) {
-        upstreamProxy = {
-          protocol: pRow.protocol,
-          host: pRow.host,
-          port: pRow.port,
-          username: pRow.username ?? null,
-          password: decryptSecret(pRow.password_enc, cfg.masterKeyPath),
-        };
-
-        const check = await checkProxyAndGeo(upstreamProxy, db);
-        if (!check.ok || !check.geo) {
-          throw new Error(`Прокси недоступен (${pRow.host}:${pRow.port}): ${check.error || 'timeout'}`);
-        }
-
-        resolvedGeo = enforceGeoPolicy(
-          profile.geo_policy,
-          savedGeo,
-          profile.geo_country,
-          check.geo
-        );
-
-        db.prepare(
-          'UPDATE profiles SET geo_json = ?, geo_country = ?, updated_at = ? WHERE id = ?'
-        ).run(JSON.stringify(resolvedGeo), resolvedGeo.country, Date.now(), profileId);
-
-        db.prepare(
-          `UPDATE proxies SET status = 'ok', last_exit_ip = ?, last_country = ?, last_city = ?,
-           latency_ms = ?, last_checked_at = ?, updated_at = ? WHERE id = ?`
-        ).run(
-          check.geo.ip,
-          check.geo.country,
-          check.geo.city ?? null,
-          check.latencyMs,
-          Date.now(),
-          Date.now(),
-          pRow.id
-        );
-      }
+    if (!profile.proxy_id) {
+      throw new Error('Запуск без прокси запрещён — привяжи рабочую прокси к профилю.');
     }
+
+    const pRow = db.prepare('SELECT * FROM proxies WHERE id = ?').get(profile.proxy_id) as any;
+    if (!pRow) {
+      throw new Error('Привязанный прокси не найден в базе.');
+    }
+
+    upstreamProxy = {
+      protocol: pRow.protocol,
+      host: pRow.host,
+      port: pRow.port,
+      username: pRow.username ?? null,
+      password: decryptSecret(pRow.password_enc, cfg.masterKeyPath),
+    };
+
+    const check = await checkProxyAndGeo(upstreamProxy, db);
+    if (!check.ok || !check.geo) {
+      db.prepare(
+        `UPDATE proxies SET status = 'dead', latency_ms = ?, last_checked_at = ?, updated_at = ? WHERE id = ?`
+      ).run(check.latencyMs, Date.now(), Date.now(), pRow.id);
+      throw new Error(
+        `Прокси недоступен (${pRow.host}:${pRow.port}): ${check.error || 'timeout'}. Запуск заблокирован.`
+      );
+    }
+
+    resolvedGeo = enforceGeoPolicy(
+      profile.geo_policy,
+      savedGeo,
+      profile.geo_country,
+      check.geo
+    );
+
+    db.prepare(
+      'UPDATE profiles SET geo_json = ?, geo_country = ?, updated_at = ? WHERE id = ?'
+    ).run(JSON.stringify(resolvedGeo), resolvedGeo.country, Date.now(), profileId);
+
+    db.prepare(
+      `UPDATE proxies SET status = 'ok', last_exit_ip = ?, last_country = ?, last_city = ?,
+       latency_ms = ?, last_checked_at = ?, updated_at = ? WHERE id = ?`
+    ).run(
+      check.geo.ip,
+      check.geo.country,
+      check.geo.city ?? null,
+      check.latencyMs,
+      Date.now(),
+      Date.now(),
+      pRow.id
+    );
 
     const control = await startControlServer(() => {
       finalize('stopped');

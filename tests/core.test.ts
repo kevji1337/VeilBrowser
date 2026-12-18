@@ -219,3 +219,19 @@ test('Chromium stealth & worker scripts pass CreepJS hardening checks and compil
   assert.doesNotThrow(() => new Function(script));
   assert.doesNotThrow(() => new Function(workerScript));
 });
+
+test('Strict working-proxy gate blocks launching a profile without a proxy', async () => {
+  const dir = makeTempDir();
+  const db = openDatabase(path.join(dir, 'anty.sqlite'));
+  const profilesRepo = new ProfilesRepo(db, dir);
+  const pm = new ProcessManager(db, dir);
+
+  const prof = profilesRepo.create({ name: 'NoProxyProf', engine: 'chromium', os: 'windows' });
+  await assert.rejects(
+    () => pm.startProfile(prof.id),
+    /не имеет прокси|заблокирован/i
+  );
+
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

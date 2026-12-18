@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { getConfig } from './config';
 import { readRunFile, removeRunFile } from '../runner/run-file';
+import { ProxiesRepo } from '../db/repositories/proxies.repo';
 import type { RunMode, SystemHealth } from '../shared/types';
 
 const execFileAsync = promisify(execFile);
@@ -189,6 +190,30 @@ export class ProcessManager {
     if (!profile) throw new Error(`Профиль ${profileId} не найден`);
     if (profile.run_status === 'running' || profile.run_status === 'starting') {
       throw new Error(`Профиль "${profile.name}" уже запущен`);
+    }
+
+    // Strict working-proxy gate: never launch a browser without a verified live proxy
+    if (!profile.proxy_id) {
+      throw new Error(
+        `Профиль "${profile.name}" не имеет прокси. Привяжи рабочую прокси — запуск без прокси заблокирован, чтобы не спалить реальный IP.`
+      );
+    }
+
+    const proxiesRepo = new ProxiesRepo(this.db, cfg.masterKeyPath);
+    const proxyRow = proxiesRepo.getById(profile.proxy_id, false);
+    if (!proxyRow) {
+      throw new Error(
+        `Привязанный прокси не найден. Выбери рабочую прокси в настройках профиля "${profile.name}".`
+      );
+    }
+    if (proxyRow.status !== 'ok') {
+      // Re-check live once before blocking in case proxy just came online
+      const checked = await proxiesRepo.check(proxyRow.id);
+      if (checked.status !== 'ok') {
+        throw new Error(
+          `Прокси ${proxyRow.host}:${proxyRow.port} недоступен. Запуск браузера заблокирован, чтобы не спалить реальный IP.`
+        );
+      }
     }
 
     // Resource guard
