@@ -11,6 +11,16 @@ import { ProcessManager } from '../core/process-manager';
 import { scanExtensions, setExtensionEnabledForAll } from '../core/extensions';
 import { generateStableFingerprint, summarizeFingerprint } from '../core/fingerprint';
 import { backupDatabase, exportProfileToZip, importProfileFromZip } from '../core/backup';
+import {
+  exportCookiesOverCdp,
+  importCookiesOverCdp,
+  parseCookiesText,
+  readCookiesSnapshot,
+  savePendingCookies,
+} from '../core/cookies';
+import { getCookieRobotStatus, startCookieRobot } from '../core/cookie-robot';
+import { BookmarksRepo } from '../core/bookmarks';
+import { SynchronizerService } from '../core/synchronizer';
 import { startLocalApiServer } from '../api/http-server';
 
 let mainWindow: BrowserWindow | null = null;
@@ -122,6 +132,8 @@ function registerIpcHandlers(pm: ProcessManager): void {
   const profilesRepo = new ProfilesRepo(db);
   const proxiesRepo = new ProxiesRepo(db);
   const metaRepo = new MetaRepo(db);
+  const bookmarksRepo = new BookmarksRepo(db);
+  const synchronizer = new SynchronizerService();
 
   // System
   ipcMain.handle('system:health', () => pm.getSystemHealth());
@@ -142,6 +154,7 @@ function registerIpcHandlers(pm: ProcessManager): void {
   ipcMain.handle('profiles:create', (_e, input) => profilesRepo.create(input));
   ipcMain.handle('profiles:bulkCreate', (_e, input) => profilesRepo.bulkCreate(input));
   ipcMain.handle('profiles:update', (_e, id, input) => profilesRepo.update(id, input));
+  ipcMain.handle('profiles:clone', (_e, id) => profilesRepo.clone(id));
   ipcMain.handle('profiles:delete', (_e, id) => profilesRepo.delete(id));
   ipcMain.handle('profiles:start', (_e, id, opts) => pm.startProfile(id, opts));
   ipcMain.handle('profiles:stop', (_e, id) => pm.stopProfile(id));
@@ -179,6 +192,34 @@ function registerIpcHandlers(pm: ProcessManager): void {
     return importProfileFromZip(db, res.filePaths[0]);
   });
 
+  ipcMain.handle('profiles:importCookies', async (_e, id: string, rawText: string) => {
+    const profile = profilesRepo.getById(id);
+    if (!profile) throw new Error('Профиль не найден');
+    const { cookies, format } = parseCookiesText(rawText);
+    if (cookies.length === 0) {
+      throw new Error('Не удалось распознать cookies (поддерживается JSON и Netscape .txt)');
+    }
+    if (profile.activeRun?.cdpPort) {
+      await importCookiesOverCdp(profile.activeRun.cdpPort, cookies);
+      return { count: cookies.length, format, appliedLive: true };
+    }
+    savePendingCookies(cfg.profilesDir, id, cookies);
+    return { count: cookies.length, format, appliedLive: false };
+  });
+
+  ipcMain.handle('profiles:exportCookies', async (_e, id: string) => {
+    const profile = profilesRepo.getById(id);
+    if (!profile) throw new Error('Профиль не найден');
+    if (profile.activeRun?.cdpPort) {
+      try {
+        return await exportCookiesOverCdp(profile.activeRun.cdpPort);
+      } catch {
+        // fallback to snapshot
+      }
+    }
+    return readCookiesSnapshot(cfg.profilesDir, id);
+  });
+
   // Proxies
   ipcMain.handle('proxies:list', () => proxiesRepo.list());
   ipcMain.handle('proxies:create', (_e, input) => {
@@ -201,6 +242,27 @@ function registerIpcHandlers(pm: ProcessManager): void {
   ipcMain.handle('proxies:delete', (_e, id) => proxiesRepo.delete(id));
   ipcMain.handle('proxies:check', (_e, id) => proxiesRepo.check(id));
   ipcMain.handle('proxies:checkAll', () => proxiesRepo.checkAll(5));
+  ipcMain.handle('proxies:updateChangeIpUrl', (_e, id, url) =>
+    proxiesRepo.updateChangeIpUrl(id, url)
+  );
+  ipcMain.handle('proxies:rotateIp', (_e, id) => proxiesRepo.rotateIp(id));
+
+  // Cookie Robot
+  ipcMain.handle('robot:start', (_e, input) => startCookieRobot(pm, input));
+  ipcMain.handle('robot:status', () => getCookieRobotStatus());
+
+  // Bookmarks
+  ipcMain.handle('bookmarks:list', () => bookmarksRepo.list());
+  ipcMain.handle('bookmarks:create', (_e, title, url, tagId) =>
+    bookmarksRepo.create(title, url, tagId)
+  );
+  ipcMain.handle('bookmarks:delete', (_e, id) => bookmarksRepo.delete(id));
+
+  // Synchronizer
+  ipcMain.handle('sync:start', (_e, cfgSync) => synchronizer.start(db, cfgSync));
+  ipcMain.handle('sync:stop', () => synchronizer.stop());
+  ipcMain.handle('sync:status', () => synchronizer.getStatus());
+  ipcMain.handle('sync:tile', () => synchronizer.tileBrowserWindows());
 
   // Extensions
   ipcMain.handle('extensions:list', () => scanExtensions(db));

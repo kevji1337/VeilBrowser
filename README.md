@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45" />
   <img src="https://img.shields.io/badge/Node.js-24%20(node%3Asqlite)-339933?logo=node.js&logoColor=white" alt="Node 24" />
   <img src="https://img.shields.io/badge/Engines-Chromium%20%2B%20Camoufox-6366f1" alt="Dual Engine" />
-  <img src="https://img.shields.io/badge/Live%20Audit-16%2F16%20Passed-10b981" alt="Live Audit 16/16" />
+  <img src="https://img.shields.io/badge/Live%20Audit-20%2F20%20Passed-10b981" alt="Live Audit 20/20" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
@@ -38,12 +38,16 @@ Commercial antidetect browsers (**Dolphin Anty**, **AdsPower**, **GoLogin**, **O
 | Dual Engine (Chromium + Camoufox C++) | **Yes** | Chromium only | Chromium only |
 | Built-in HTTP & SOCKS5 Auth Tunnel | **Yes (zero popups)** | Yes | Yes |
 | Local REST API + Bot SDK | **Included** | Paid plans | Paid plans |
+| Cookie Import / Export (JSON + Netscape) | **Yes (live CDP + offline)** | Yes | Yes |
+| Built-in Cookie Robot (Warmup) | **Yes** | Yes | Yes |
+| Window Synchronizer + Tile Layout | **Yes (with human jitter)** | No | AdsPower only |
+| One-Click IP Rotation (`change_ip_url`) | **Yes** | Yes | Yes |
 | Portable ZIP Export / Import | **Yes** | Limited | Limited |
 | Live Antidetect Audit Suite | **`node scripts/live-audit.js`** | Closed source | Closed source |
 
 ---
 
-## Verified Antidetect Protection (16/16 Adversarial Live Audit Checks)
+## Verified Antidetect Protection (20/20 Adversarial Live Audit Checks)
 
 VeilBrowser includes an automated live runtime audit (`scripts/live-audit.js`) that launches real Chrome and verifies every modern anti-bot vector in the page's **MAIN world**:
 
@@ -54,7 +58,8 @@ VeilBrowser includes an automated live runtime audit (`scripts/live-audit.js`) t
 - **Idempotent, Non-Mutating Canvas & Consistent Audio:** Clones canvases offscreen before applying deterministic per-profile seeded noise (`toDataURL`, `toBlob`, `OffscreenCanvas.convertToBlob`) so consecutive calls return identical hashes; aligns `AudioBuffer.getChannelData`, `copyFromChannel`, and `AnalyserNode.getFloatFrequencyData`.
 - **Network, DNS & WebRTC Hardening:** Routes Chromium HTTP/HTTPS/SOCKS5 auth through a raw-TCP CONNECT local tunnel (preserving native Chrome TLS/JA3/JA4 & HTTP/2 fingerprints), blocks DNS/QUIC leaks (`--host-resolver-rules`, `--disable-quic`, `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), and never pre-grants `geolocation` permission (`prompt`).
 - **Camoufox Stability:** Pins per-profile `canvas:seed`, `audio:seed`, `fonts:spacing_seed`, and WebGL config across restarts, disables Firefox DoH bypass (`network.trr.mode: 5`), and passes `viewport: null`.
-- **Full Session & Tab Persistence:** Isolated `user_data` and `TEMP`/`TMP` per profile, automatic open-tab restoration (`tabs.json`), and graceful profile shutdown before VeilBrowser exits.
+- **Stealth v3 Hardware & Sensors:** Deterministic `ClientRects` micro-noise (`Element` & `Range`), spoofed `MediaDevices.prototype.enumerateDevices()` with 64-hex per-profile IDs, OS-consistent `speechSynthesis.getVoices()`, and desktop `BatteryManager` spoof (prevents laptop battery % correlation).
+- **Full Session & Tab Persistence:** Isolated `user_data` and `TEMP`/`TMP` per profile, automatic open-tab restoration (`tabs.json`), global & tag-scoped Chrome Bookmarks sync, and graceful profile shutdown before VeilBrowser exits.
 
 ---
 
@@ -157,11 +162,13 @@ await stopProfile('<PROFILE_ID>');
 
 ## Roadmap
 
-- [ ] Built-in Cookie Robot for automated account warmup
+- [x] Built-in Cookie Robot for automated account warmup
+- [x] Cookie Manager (JSON & Netscape `.txt` import/export)
+- [x] Window Synchronizer (Master → Slaves with human jitter + Tile Windows)
+- [x] One-click mobile/rotating proxy IP rotation (`change_ip_url`)
 - [ ] Pre-built GitHub Releases (`VeilBrowser-win-x64.zip`)
 - [ ] MCP (Model Context Protocol) server for driving VeilBrowser profiles from AI agents
 - [ ] macOS & Linux packaging support
-- [ ] Proxy provider API integrations (automatic IP rotation button)
 
 ---
 

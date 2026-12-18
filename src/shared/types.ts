@@ -32,6 +32,14 @@ export interface Tag {
   color: string;
 }
 
+export interface BookmarkRecord {
+  id: number;
+  title: string;
+  url: string;
+  tagId: number | null;
+  createdAt: number;
+}
+
 export interface ProxyRecord {
   id: string;
   name: string;

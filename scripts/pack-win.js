@@ -74,11 +74,16 @@ async function main() {
     }
   }
 
-  // Copy built app (out/, public/, package.json)
+  // Copy built app (out/, public/, scripts/cookie-robot-task.js, package.json)
   fs.mkdirSync(appDir, { recursive: true });
   fs.cpSync(path.join(root, 'out'), path.join(appDir, 'out'), { recursive: true });
   if (fs.existsSync(path.join(root, 'public'))) {
     fs.cpSync(path.join(root, 'public'), path.join(appDir, 'public'), { recursive: true });
+  }
+  const robotScript = path.join(root, 'scripts', 'cookie-robot-task.js');
+  if (fs.existsSync(robotScript)) {
+    fs.mkdirSync(path.join(appDir, 'scripts'), { recursive: true });
+    fs.copyFileSync(robotScript, path.join(appDir, 'scripts', 'cookie-robot-task.js'));
   }
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

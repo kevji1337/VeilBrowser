@@ -1,18 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import {
-  Dices,
-  Download,
-  Edit3,
-  FileText,
-  Fingerprint,
-  Layers,
-  Play,
-  Plus,
-  Search,
-  Square,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { Bot, Cookie, Copy, Dices, Download, Edit3, FileText, Fingerprint, Layers, Play, Plus, Search, Square, Trash2, Upload } from 'lucide-react';
 import type {
   AccountStatus,
   BrowserEngine,
@@ -60,12 +47,35 @@ export function ProfilesView({
     name: '',
     content: '',
   });
+  const [cookieModal, setCookieModal] = useState<{
+    open: boolean;
+    profile?: ProfileRecord;
+    tab: 'import' | 'export';
+    importText: string;
+    exportText: string;
+    loading: boolean;
+  }>({ open: false, tab: 'import', importText: '', exportText: '', loading: false });
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
     title: string;
     description?: string;
     onConfirm: () => Promise<void>;
   } | null>(null);
+  const [robotModal, setRobotModal] = useState<{
+    open: boolean;
+    profileIds: string[];
+    urlsText: string;
+    headless: boolean;
+    minDwellSec: number;
+    maxDwellSec: number;
+  }>({
+    open: false,
+    profileIds: [],
+    urlsText: 'https://wikipedia.org\nhttps://github.com\nhttps://bbc.com\nhttps://reddit.com\nhttps://amazon.com',
+    headless: true,
+    minDwellSec: 5,
+    maxDwellSec: 12,
+  });
 
   // Single create/edit form state
   const [fName, setFName] = useState('');
@@ -259,6 +269,27 @@ export function ProfilesView({
     setLogModal({ open: true, name: p.name, content: content || 'Лог пока пуст.' });
   };
 
+  const openCookiesModal = async (p: ProfileRecord) => {
+    setCookieModal({
+      open: true,
+      profile: p,
+      tab: 'import',
+      importText: '',
+      exportText: '',
+      loading: true,
+    });
+    try {
+      const cookies = await window.antyApi.profiles.exportCookies(p.id);
+      setCookieModal((prev) => ({
+        ...prev,
+        exportText: JSON.stringify(cookies, null, 2),
+        loading: false,
+      }));
+    } catch {
+      setCookieModal((prev) => ({ ...prev, exportText: '[]', loading: false }));
+    }
+  };
+
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -360,6 +391,19 @@ export function ProfilesView({
         <div className="px-5 py-2 bg-indigo-950/40 border-b border-indigo-500/30 flex items-center justify-between text-sm">
           <span className="text-indigo-200">Выбрано профилей: {selectedIds.size}</span>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() =>
+                setRobotModal((prev) => ({
+                  ...prev,
+                  open: true,
+                  profileIds: Array.from(selectedIds),
+                }))
+              }
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/35 cursor-pointer"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              Cookie Robot
+            </button>
             <button
               onClick={() => handleBulkAction('start')}
               className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer"
@@ -561,6 +605,28 @@ export function ProfilesView({
                           title="Редактировать"
                         >
                           <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={async () => {
+                            try {
+                              const cloned = await window.antyApi.profiles.clone(p.id);
+                              onNotify(`Создана копия "${cloned.name}" с новым отпечатком`);
+                              onRefresh();
+                            } catch (err: any) {
+                              onNotify(err?.message || 'Ошибка клонирования', 'err');
+                            }
+                          }}
+                          className="p-1.5 rounded-md hover:bg-zinc-800 text-zinc-400 hover:text-indigo-300 cursor-pointer"
+                          title="Дублировать профиль (новый отпечаток)"
+                        >
+                          <Copy className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => openCookiesModal(p)}
+                          className="p-1.5 rounded-md hover:bg-zinc-800 text-zinc-400 hover:text-amber-300 cursor-pointer"
+                          title="Cookies (Импорт / Экспорт)"
+                        >
+                          <Cookie className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => openLogs(p)}
@@ -989,6 +1055,121 @@ export function ProfilesView({
         </form>
       </ModalDialog>
 
+      {/* Cookies Import / Export Modal */}
+      <ModalDialog
+        open={cookieModal.open}
+        onClose={() => setCookieModal((prev) => ({ ...prev, open: false }))}
+        title={`Cookies: ${cookieModal.profile?.name || ''}`}
+        maxWidthClass="w-[620px]"
+        footer={
+          cookieModal.tab === 'import' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setCookieModal((prev) => ({ ...prev, open: false }))}
+                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm cursor-pointer"
+              >
+                Закрыть
+              </button>
+              <button
+                type="button"
+                disabled={!cookieModal.importText.trim() || !cookieModal.profile}
+                onClick={async () => {
+                  if (!cookieModal.profile) return;
+                  try {
+                    const res = await window.antyApi.profiles.importCookies(
+                      cookieModal.profile.id,
+                      cookieModal.importText
+                    );
+                    onNotify(
+                      `Импортировано cookies: ${res.count} (${res.format.toUpperCase()})` +
+                        (res.appliedLive
+                          ? ' — применено сразу в открытый браузер'
+                          : ' — применятся при следующем запуске')
+                    );
+                    setCookieModal((prev) => ({ ...prev, open: false }));
+                  } catch (err: any) {
+                    onNotify(err?.message || 'Ошибка импорта cookies', 'err');
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer disabled:opacity-50"
+              >
+                Импортировать Cookies
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(cookieModal.exportText || '[]');
+                  onNotify('Cookies JSON скопированы в буфер обмена');
+                }}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
+              >
+                <Copy className="w-4 h-4" />
+                Копировать JSON
+              </button>
+            </>
+          )
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800">
+            <button
+              type="button"
+              onClick={() => setCookieModal((prev) => ({ ...prev, tab: 'import' }))}
+              className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                cookieModal.tab === 'import'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Импорт (JSON / Netscape .txt)
+            </button>
+            <button
+              type="button"
+              onClick={() => setCookieModal((prev) => ({ ...prev, tab: 'export' }))}
+              className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                cookieModal.tab === 'export'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Экспорт (JSON)
+            </button>
+          </div>
+
+          {cookieModal.tab === 'import' ? (
+            <div className="space-y-2">
+              <p className="text-xs text-zinc-400">
+                Вставь cookies в формате JSON (Dolphin Anty / Cookie-Editor) или Netscape .txt. Если профиль открыт (Chromium), куки зальются сразу в живой браузер.
+              </p>
+              <textarea
+                rows={10}
+                value={cookieModal.importText}
+                onChange={(e) =>
+                  setCookieModal((prev) => ({ ...prev, importText: e.target.value }))
+                }
+                placeholder='[{"name":"session_id","value":"abc","domain":".example.com","path":"/"}]'
+                className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs text-zinc-400">
+                {cookieModal.loading
+                  ? 'Читаем cookies профиля...'
+                  : 'Актуальные cookies профиля в формате JSON:'}
+              </p>
+              <pre className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-300 max-h-72 overflow-auto whitespace-pre-wrap">
+                {cookieModal.exportText || '[]'}
+              </pre>
+            </div>
+          )}
+        </div>
+      </ModalDialog>
+
       {/* Logs Modal */}
       <ModalDialog
         open={logModal.open}
@@ -999,6 +1180,128 @@ export function ProfilesView({
         <pre className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-300 whitespace-pre-wrap">
           {logModal.content}
         </pre>
+      </ModalDialog>
+
+      {/* Cookie Robot Warmup Modal */}
+      <ModalDialog
+        open={robotModal.open}
+        onClose={() => setRobotModal((prev) => ({ ...prev, open: false }))}
+        title={`Cookie Robot — прогрев (${robotModal.profileIds.length} профилей)`}
+        maxWidthClass="w-[540px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setRobotModal((prev) => ({ ...prev, open: false }))}
+              className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const urls = robotModal.urlsText
+                    .split(/\r?\n/)
+                    .map((u) => u.trim())
+                    .filter(Boolean);
+                  await window.antyApi.robot.start({
+                    profileIds: robotModal.profileIds,
+                    urls,
+                    headless: robotModal.headless,
+                    minDwellSec: robotModal.minDwellSec,
+                    maxDwellSec: robotModal.maxDwellSec,
+                    shuffle: true,
+                    concurrency: 3,
+                  });
+                  onNotify(`Cookie Robot запущен для ${robotModal.profileIds.length} профилей`);
+                  setRobotModal((prev) => ({ ...prev, open: false }));
+                  setSelectedIds(new Set());
+                } catch (err: any) {
+                  onNotify(err?.message || 'Ошибка запуска Cookie Robot', 'err');
+                }
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
+            >
+              <Bot className="w-4 h-4" />
+              Запустить прогрев
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setRobotModal((prev) => ({
+                  ...prev,
+                  urlsText: 'https://wikipedia.org\nhttps://bbc.com\nhttps://reddit.com\nhttps://amazon.com\nhttps://imdb.com',
+                }))
+              }
+              className="px-2.5 py-1 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-indigo-500 text-xs text-zinc-300 cursor-pointer"
+            >
+              Пресет: Общий
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setRobotModal((prev) => ({
+                  ...prev,
+                  urlsText: 'https://coinmarketcap.com\nhttps://coingecko.com\nhttps://defillama.com\nhttps://etherscan.io\nhttps://github.com',
+                }))
+              }
+              className="px-2.5 py-1 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-indigo-500 text-xs text-zinc-300 cursor-pointer"
+            >
+              Пресет: Крипто / Dev
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">Сайты для нагуливания кук (по 1 на строку)</label>
+            <textarea
+              rows={6}
+              value={robotModal.urlsText}
+              onChange={(e) => setRobotModal((prev) => ({ ...prev, urlsText: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Мин. секунд на сайте</label>
+              <input
+                type="number"
+                min={2}
+                max={60}
+                value={robotModal.minDwellSec}
+                onChange={(e) =>
+                  setRobotModal((prev) => ({ ...prev, minDwellSec: Number(e.target.value) }))
+                }
+                className="w-full px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Макс. секунд на сайте</label>
+              <input
+                type="number"
+                min={3}
+                max={120}
+                value={robotModal.maxDwellSec}
+                onChange={(e) =>
+                  setRobotModal((prev) => ({ ...prev, maxDwellSec: Number(e.target.value) }))
+                }
+                className="w-full px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm"
+              />
+            </div>
+          </div>
+
+          <ToggleSwitch
+            checked={robotModal.headless}
+            onChange={(v) => setRobotModal((prev) => ({ ...prev, headless: v }))}
+            label="Фоновый режим (Headless, без открытия окон)"
+          />
+        </div>
       </ModalDialog>
 
       {/* Custom Dark Delete Confirmation Dialog */}

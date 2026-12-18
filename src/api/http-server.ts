@@ -4,6 +4,14 @@ import { ProfilesRepo } from '../db/repositories/profiles.repo';
 import { ProxiesRepo } from '../db/repositories/proxies.repo';
 import { MetaRepo } from '../db/repositories/meta.repo';
 import { ProcessManager } from '../core/process-manager';
+import {
+  exportCookiesOverCdp,
+  importCookiesOverCdp,
+  parseCookiesText,
+  readCookiesSnapshot,
+  savePendingCookies,
+} from '../core/cookies';
+import { getConfig } from '../core/config';
 
 function readJsonBody(req: http.IncomingMessage): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -70,7 +78,7 @@ export function startLocalApiServer(
         return sendJson(res, 201, profilesRepo.bulkCreate(body));
       }
 
-      const profMatch = p.match(/^\/api\/profiles\/([^/]+)(?:\/(start|stop|run-script|logs))?$/);
+      const profMatch = p.match(/^\/api\/profiles\/([^/]+)(?:\/(start|stop|run-script|logs|cookies))?$/);
       if (profMatch) {
         const id = decodeURIComponent(profMatch[1]);
         const action = profMatch[2];
@@ -112,6 +120,32 @@ export function startLocalApiServer(
         }
         if (action === 'logs' && m === 'GET') {
           return sendJson(res, 200, { logs: pm.readProfileLog(id) });
+        }
+        if (action === 'cookies' && m === 'GET') {
+          const item = profilesRepo.getById(id);
+          if (!item) return sendJson(res, 404, { error: 'Not found' });
+          if (item.activeRun?.cdpPort) {
+            try {
+              return sendJson(res, 200, await exportCookiesOverCdp(item.activeRun.cdpPort));
+            } catch {
+              // fallback
+            }
+          }
+          return sendJson(res, 200, readCookiesSnapshot(getConfig().profilesDir, id));
+        }
+        if (action === 'cookies' && m === 'POST') {
+          const item = profilesRepo.getById(id);
+          if (!item) return sendJson(res, 404, { error: 'Not found' });
+          const body = await readJsonBody(req);
+          const rawText = typeof body.raw === 'string' ? body.raw : JSON.stringify(body.cookies || []);
+          const { cookies, format } = parseCookiesText(rawText);
+          if (cookies.length === 0) return sendJson(res, 400, { error: 'No valid cookies parsed' });
+          if (item.activeRun?.cdpPort) {
+            await importCookiesOverCdp(item.activeRun.cdpPort, cookies);
+            return sendJson(res, 200, { count: cookies.length, format, appliedLive: true });
+          }
+          savePendingCookies(getConfig().profilesDir, id, cookies);
+          return sendJson(res, 200, { count: cookies.length, format, appliedLive: false });
         }
       }
 

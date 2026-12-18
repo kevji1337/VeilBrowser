@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AccountStatus,
+  BookmarkRecord,
   BrowserEngine,
   BulkCreateProfilesInput,
   CreateProfileInput,
@@ -33,6 +34,7 @@ export const antyApi = {
       ipcRenderer.invoke('profiles:bulkCreate', input),
     update: (id: string, input: UpdateProfileInput): Promise<ProfileRecord> =>
       ipcRenderer.invoke('profiles:update', id, input),
+    clone: (id: string): Promise<ProfileRecord> => ipcRenderer.invoke('profiles:clone', id),
     delete: (id: string): Promise<void> => ipcRenderer.invoke('profiles:delete', id),
     start: (id: string, opts?: { headless?: boolean }): Promise<{ runId: string }> =>
       ipcRenderer.invoke('profiles:start', id, opts),
@@ -47,6 +49,12 @@ export const antyApi = {
     exportZip: (id: string): Promise<string | null> => ipcRenderer.invoke('profiles:exportZip', id),
     importZip: (): Promise<{ id: string; name: string } | null> =>
       ipcRenderer.invoke('profiles:importZip'),
+    importCookies: (
+      id: string,
+      rawText: string
+    ): Promise<{ count: number; format: 'json' | 'netscape'; appliedLive: boolean }> =>
+      ipcRenderer.invoke('profiles:importCookies', id, rawText),
+    exportCookies: (id: string): Promise<any[]> => ipcRenderer.invoke('profiles:exportCookies', id),
   },
   proxies: {
     list: (): Promise<ProxyRecord[]> => ipcRenderer.invoke('proxies:list'),
@@ -61,6 +69,40 @@ export const antyApi = {
     delete: (id: string): Promise<void> => ipcRenderer.invoke('proxies:delete', id),
     check: (id: string): Promise<ProxyRecord> => ipcRenderer.invoke('proxies:check', id),
     checkAll: (): Promise<ProxyRecord[]> => ipcRenderer.invoke('proxies:checkAll'),
+    updateChangeIpUrl: (id: string, url: string | null): Promise<ProxyRecord> =>
+      ipcRenderer.invoke('proxies:updateChangeIpUrl', id, url),
+    rotateIp: (id: string): Promise<ProxyRecord> => ipcRenderer.invoke('proxies:rotateIp', id),
+  },
+  robot: {
+    start: (input: {
+      profileIds: string[];
+      urls: string[];
+      headless?: boolean;
+      minDwellSec?: number;
+      maxDwellSec?: number;
+      shuffle?: boolean;
+      concurrency?: number;
+    }): Promise<any> => ipcRenderer.invoke('robot:start', input),
+    status: (): Promise<any> => ipcRenderer.invoke('robot:status'),
+  },
+  bookmarks: {
+    list: (): Promise<BookmarkRecord[]> => ipcRenderer.invoke('bookmarks:list'),
+    create: (title: string, url: string, tagId: number | null): Promise<BookmarkRecord> =>
+      ipcRenderer.invoke('bookmarks:create', title, url, tagId),
+    delete: (id: number): Promise<void> => ipcRenderer.invoke('bookmarks:delete', id),
+  },
+  sync: {
+    start: (cfg: {
+      masterProfileId: string;
+      slaveProfileIds: string[];
+      minDelayMs?: number;
+      maxDelayMs?: number;
+      pixelJitter?: number;
+      syncNavigation?: boolean;
+    }): Promise<any> => ipcRenderer.invoke('sync:start', cfg),
+    stop: (): Promise<any> => ipcRenderer.invoke('sync:stop'),
+    status: (): Promise<any> => ipcRenderer.invoke('sync:status'),
+    tile: (): Promise<{ tiled: number }> => ipcRenderer.invoke('sync:tile'),
   },
   extensions: {
     list: (): Promise<ExtensionRecord[]> => ipcRenderer.invoke('extensions:list'),

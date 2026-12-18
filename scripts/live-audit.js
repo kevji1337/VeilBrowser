@@ -151,6 +151,30 @@ const PROBE_HTML = `<!doctype html>
     geoPerm = p.state;
   } catch {}
 
+  // Stealth v3 checks: ClientRects, MediaDevices, SpeechVoices, Battery
+  const rectEl = document.querySelector('h1');
+  const r1 = rectEl.getBoundingClientRect();
+  const r2 = rectEl.getBoundingClientRect();
+  const clientRectsStable = r1.x === r2.x && r1.y === r2.y && Math.abs((r1.x + r1.width) - r1.right) < 1e-4;
+
+  let mediaDevicesOk = false;
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    mediaDevicesOk = Array.isArray(devs) && devs.length === 4 && devs.some((d) => d.kind === 'videoinput' && d.deviceId.length === 64);
+  } catch {}
+
+  let voicesOk = false;
+  try {
+    const voices = speechSynthesis.getVoices();
+    voicesOk = Array.isArray(voices) && voices.length >= 2 && voices[0].name.includes('Microsoft');
+  } catch {}
+
+  let batteryOk = false;
+  try {
+    const bat = await navigator.getBattery();
+    batteryOk = bat.charging === true && bat.level === 1 && bat.dischargingTime === Infinity;
+  } catch {}
+
   await fetch('/report', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -167,6 +191,7 @@ const PROBE_HTML = `<!doctype html>
       webglVendor, webglRenderer, webgpuVendor, webgpuInfoOwnProp, webgpuInfoInstance,
       canvasIdempotent: dataUrl1 === dataUrl2,
       solidPixelClean, audioConsistent, workerResult, geoPerm,
+      clientRectsStable, mediaDevicesOk, voicesOk, batteryOk,
       screenFitsWindow: screen.width >= window.outerWidth && screen.height >= window.outerHeight,
     }),
   });
@@ -298,10 +323,14 @@ async function main() {
       ['Geolocation permission === prompt', report.geoPerm === 'prompt', String(report.geoPerm)],
       ['screen >= window.outer geometry', report.screenFitsWindow === true, String(report.screenFitsWindow)],
       ['Timezone & Accept-Language synced', report.timezone === 'Europe/Berlin' && String(capturedHeaders['accept-language'] || '').startsWith('de-DE,de;q=0.9'), `${report.timezone} | ${capturedHeaders['accept-language']}`],
+      ['Stealth v3: ClientRects deterministic & valid DOMRect', report.clientRectsStable === true, String(report.clientRectsStable)],
+      ['Stealth v3: MediaDevices spoofed 64-hex IDs', report.mediaDevicesOk === true, String(report.mediaDevicesOk)],
+      ['Stealth v3: SpeechVoices OS-consistent (Windows)', report.voicesOk === true, String(report.voicesOk)],
+      ['Stealth v3: BatteryManager desktop spoof', report.batteryOk === true, String(report.batteryOk)],
     ];
 
     let failed = 0;
-    console.log('\n=== VeilBrowser Adversarial Live Runtime Audit (16 Checks) ===');
+    console.log('\n=== VeilBrowser Adversarial Live Runtime Audit (20 Checks) ===');
     for (const [name, ok, detail] of checks) {
       console.log(`${ok ? 'PASS' : 'FAIL'} | ${name} | ${detail}`);
       if (!ok) failed++;

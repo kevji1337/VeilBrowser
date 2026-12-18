@@ -14,6 +14,7 @@ import { MetaRepo } from '../src/db/repositories/meta.repo';
 import { backupDatabase, exportProfileToZip, importProfileFromZip } from '../src/core/backup';
 import { ProcessManager } from '../src/core/process-manager';
 import { startLocalProxyTunnel } from '../src/core/proxy-tunnel';
+import { parseCookiesText } from '../src/core/cookies';
 import { generateStableFingerprint } from '../src/core/fingerprint';
 import {
   buildChromiumStealthScript,
@@ -213,6 +214,10 @@ test('Chromium stealth & worker scripts pass CreepJS hardening checks and compil
   assert.ok(script.includes('Illegal invocation'));
   assert.ok(script.includes('copyFromChannel'));
   assert.ok(script.includes('getFloatFrequencyData'));
+  assert.ok(script.includes('adjustDomRect'));
+  assert.ok(script.includes('enumerateDevices'));
+  assert.ok(script.includes('getVoices'));
+  assert.ok(script.includes('getBattery'));
   assert.ok(!script.includes('__veil_fn_mask__'), 'Must not leak branded Symbol on window');
   assert.ok(workerScript.includes('WorkerNavigator'));
   // Verify both generated JS payloads have zero syntax errors
@@ -234,4 +239,34 @@ test('Strict working-proxy gate blocks launching a profile without a proxy', asy
 
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Cookie parser handles Dolphin/Cookie-Editor JSON and Netscape .txt formats', () => {
+  const jsonInput = JSON.stringify([
+    {
+      name: 'sid',
+      value: 'xyz123',
+      domain: '.example.com',
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'no_restriction',
+      expirationDate: 1900000000,
+    },
+  ]);
+  const jRes = parseCookiesText(jsonInput);
+  assert.equal(jRes.format, 'json');
+  assert.equal(jRes.cookies.length, 1);
+  assert.equal(jRes.cookies[0].sameSite, 'None');
+  assert.equal(jRes.cookies[0].expires, 1900000000);
+
+  const netscapeInput = `# Netscape HTTP Cookie File
+.github.com\tTRUE\t/\tTRUE\t1900000000\t_gh_sess\tabcdef
+`;
+  const nRes = parseCookiesText(netscapeInput);
+  assert.equal(nRes.format, 'netscape');
+  assert.equal(nRes.cookies.length, 1);
+  assert.equal(nRes.cookies[0].name, '_gh_sess');
+  assert.equal(nRes.cookies[0].domain, '.github.com');
+  assert.equal(nRes.cookies[0].secure, true);
 });

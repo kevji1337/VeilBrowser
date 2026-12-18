@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, Globe, Plus, Trash2, Upload } from 'lucide-react';
+import { Activity, Globe, Link2, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import type { ProxyProtocol, ProxyRecord, ProxyRotationMode } from '@shared/types';
 import { CustomSelect, ModalDialog } from './ui';
 
@@ -15,6 +15,11 @@ export function ProxiesView({ proxies, onRefresh, onNotify }: Props) {
   const [bulkProto, setBulkProto] = useState<ProxyProtocol>('http');
   const [bulkRotation, setBulkRotation] = useState<ProxyRotationMode>('sticky');
   const [checkingIds, setCheckingIds] = useState<Set<string>>(new Set());
+  const [rotatingIds, setRotatingIds] = useState<Set<string>>(new Set());
+  const [ipUrlModal, setIpUrlModal] = useState<{ open: boolean; proxy?: ProxyRecord; url: string }>({
+    open: false,
+    url: '',
+  });
 
   const handleBulkImport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,6 +163,47 @@ export function ProxiesView({ proxies, onRefresh, onNotify }: Props) {
                     <td className="py-2.5 px-3 text-xs text-zinc-400">{px.profileCount ?? 0}</td>
                     <td className="py-2.5 pr-5 pl-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        {px.changeIpUrl && (
+                          <button
+                            disabled={rotatingIds.has(px.id)}
+                            onClick={async () => {
+                              setRotatingIds((prev) => new Set(prev).add(px.id));
+                              try {
+                                const updated = await window.antyApi.proxies.rotateIp(px.id);
+                                onNotify(
+                                  `IP сменён: ${updated.lastExitIp || 'обновлён'} (${updated.lastCountry || '—'})`
+                                );
+                                onRefresh();
+                              } catch (err: any) {
+                                onNotify(err?.message || 'Ошибка смены IP', 'err');
+                              } finally {
+                                setRotatingIds((prev) => {
+                                  const next = new Set(prev);
+                                  next.delete(px.id);
+                                  return next;
+                                });
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/35 text-xs text-indigo-200 cursor-pointer disabled:opacity-50"
+                            title="Сменить IP по ссылке"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${rotatingIds.has(px.id) ? 'animate-spin' : ''}`} />
+                            IP
+                          </button>
+                        )}
+                        <button
+                          onClick={() =>
+                            setIpUrlModal({
+                              open: true,
+                              proxy: px,
+                              url: px.changeIpUrl || '',
+                            })
+                          }
+                          className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                          title="Настроить ссылку смены IP (change_ip_url)"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           disabled={checking}
                           onClick={() => checkOne(px.id)}
@@ -252,6 +298,54 @@ export function ProxiesView({ proxies, onRefresh, onNotify }: Props) {
             />
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Change IP URL Modal */}
+      <ModalDialog
+        open={ipUrlModal.open}
+        onClose={() => setIpUrlModal({ open: false, url: '' })}
+        title={`Ссылка смены IP: ${ipUrlModal.proxy?.host || ''}`}
+        maxWidthClass="w-[480px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setIpUrlModal({ open: false, url: '' })}
+              className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!ipUrlModal.proxy) return;
+                await window.antyApi.proxies.updateChangeIpUrl(
+                  ipUrlModal.proxy.id,
+                  ipUrlModal.url.trim() || null
+                );
+                onNotify('Ссылка смены IP сохранена');
+                setIpUrlModal({ open: false, url: '' });
+                onRefresh();
+              }}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white cursor-pointer"
+            >
+              Сохранить
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-2">
+          <p className="text-xs text-zinc-400">
+            Вставь URL ротации IP от провайдера мобильных/резидентских прокси — в таблице появится кнопка смены IP в 1 клик.
+          </p>
+          <input
+            autoFocus
+            value={ipUrlModal.url}
+            onChange={(e) => setIpUrlModal((prev) => ({ ...prev, url: e.target.value }))}
+            placeholder="https://proxy-provider.com/change-ip?key=..."
+            className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-mono focus:outline-none focus:border-indigo-500"
+          />
+        </div>
       </ModalDialog>
     </div>
   );

@@ -593,5 +593,204 @@ export function buildChromiumStealthScript(payload: StealthPayload): string {
         });
       } catch {}
     }
+
+    // 7. Deterministic ClientRects micro-noise (Element & Range getBoundingClientRect / getClientRects)
+    const rectDx = (((cfg.noiseSeed % 7) + 1) * ((cfg.noiseSeed & 1) ? 1 : -1)) * 1e-5;
+    const rectDy = ((((cfg.noiseSeed >> 3) % 7) + 1) * ((cfg.noiseSeed & 2) ? 1 : -1)) * 1e-5;
+
+    function adjustDomRect(rect) {
+      if (!rect || (rect.width === 0 && rect.height === 0)) return rect;
+      if (typeof DOMRect !== 'undefined') {
+        return new DOMRect(rect.x + rectDx, rect.y + rectDy, rect.width, rect.height);
+      }
+      return rect;
+    }
+
+    if (typeof Element !== 'undefined' && Element.prototype.getBoundingClientRect) {
+      const origElemRect = Element.prototype.getBoundingClientRect;
+      const patchedElemRect = {
+        getBoundingClientRect() {
+          if (!(this instanceof Element)) throw new TypeError('Illegal invocation');
+          return adjustDomRect(origElemRect.call(this));
+        },
+      }.getBoundingClientRect;
+      maskNative(patchedElemRect, 'getBoundingClientRect', 0);
+      try {
+        Object.defineProperty(Element.prototype, 'getBoundingClientRect', {
+          value: patchedElemRect,
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
+
+    if (typeof Range !== 'undefined' && Range.prototype.getBoundingClientRect) {
+      const origRangeRect = Range.prototype.getBoundingClientRect;
+      const patchedRangeRect = {
+        getBoundingClientRect() {
+          if (!(this instanceof Range)) throw new TypeError('Illegal invocation');
+          return adjustDomRect(origRangeRect.call(this));
+        },
+      }.getBoundingClientRect;
+      maskNative(patchedRangeRect, 'getBoundingClientRect', 0);
+      try {
+        Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+          value: patchedRangeRect,
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
+
+    // 8. Deterministic MediaDevices.prototype.enumerateDevices() (hides real host webcam/mic hardware IDs)
+    if (typeof MediaDevices !== 'undefined' && MediaDevices.prototype.enumerateDevices) {
+      function seededHex64(salt) {
+        let s = (cfg.noiseSeed ^ salt) >>> 0;
+        let out = '';
+        for (let i = 0; i < 16; i++) {
+          s ^= s << 13;
+          s ^= s >>> 17;
+          s ^= s << 5;
+          out += ((s >>> 0) & 0xffff).toString(16).padStart(4, '0');
+        }
+        return out.slice(0, 64);
+      }
+
+      const devProto =
+        typeof MediaDeviceInfo !== 'undefined' ? MediaDeviceInfo.prototype : Object.prototype;
+
+      function makeMediaDevice(kind, deviceId, groupId) {
+        const obj = Object.create(devProto);
+        const props = { deviceId, kind, label: '', groupId };
+        for (const [k, v] of Object.entries(props)) {
+          const g = { [k]() { return v; } }[k];
+          maskNative(g, 'get ' + k, 0);
+          Object.defineProperty(obj, k, { get: g, enumerable: true, configurable: true });
+        }
+        const toJsonFn = { toJSON() { return { ...props }; } }.toJSON;
+        maskNative(toJsonFn, 'toJSON', 0);
+        Object.defineProperty(obj, 'toJSON', { value: toJsonFn, configurable: true, writable: true });
+        return obj;
+      }
+
+      const audioGroup = seededHex64(0x1111);
+      const videoGroup = seededHex64(0x2222);
+      const fakeDevices = [
+        makeMediaDevice('audioinput', 'default', audioGroup),
+        makeMediaDevice('audioinput', seededHex64(0x3333), audioGroup),
+        makeMediaDevice('videoinput', seededHex64(0x4444), videoGroup),
+        makeMediaDevice('audiooutput', 'default', audioGroup),
+      ];
+
+      const patchedEnumerateDevices = {
+        async enumerateDevices() {
+          if (!(this instanceof MediaDevices)) throw new TypeError('Illegal invocation');
+          return fakeDevices.slice();
+        },
+      }.enumerateDevices;
+      maskNative(patchedEnumerateDevices, 'enumerateDevices', 0);
+      try {
+        Object.defineProperty(MediaDevices.prototype, 'enumerateDevices', {
+          value: patchedEnumerateDevices,
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
+
+    // 9. OS-consistent speechSynthesis.getVoices()
+    if (typeof SpeechSynthesis !== 'undefined' && SpeechSynthesis.prototype.getVoices) {
+      const voiceProto =
+        typeof SpeechSynthesisVoice !== 'undefined'
+          ? SpeechSynthesisVoice.prototype
+          : Object.prototype;
+
+      function makeVoice(name, lang, isDefault) {
+        const v = Object.create(voiceProto);
+        const fields = { voiceURI: name, name, lang, localService: true, default: isDefault };
+        for (const [k, val] of Object.entries(fields)) {
+          const g = { [k]() { return val; } }[k];
+          maskNative(g, 'get ' + k, 0);
+          Object.defineProperty(v, k, { get: g, enumerable: true, configurable: true });
+        }
+        return v;
+      }
+
+      const plat = (cfg.platform || '').toLowerCase();
+      const baseVoices = plat.includes('mac')
+        ? [
+            makeVoice('Samantha', 'en-US', true),
+            makeVoice('Alex', 'en-US', false),
+            makeVoice('Daniel', 'en-GB', false),
+          ]
+        : plat.includes('linux')
+        ? [
+            makeVoice('English (America)', 'en-US', true),
+            makeVoice('English (Great Britain)', 'en-GB', false),
+          ]
+        : [
+            makeVoice('Microsoft David - English (United States)', 'en-US', true),
+            makeVoice('Microsoft Zira - English (United States)', 'en-US', false),
+            makeVoice('Microsoft Mark - English (United States)', 'en-US', false),
+          ];
+
+      const patchedGetVoices = {
+        getVoices() {
+          if (!(this instanceof SpeechSynthesis)) throw new TypeError('Illegal invocation');
+          return baseVoices.slice();
+        },
+      }.getVoices;
+      maskNative(patchedGetVoices, 'getVoices', 0);
+      try {
+        Object.defineProperty(SpeechSynthesis.prototype, 'getVoices', {
+          value: patchedGetVoices,
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
+
+    // 10. Desktop BatteryManager spoof (prevents laptop battery % from correlating profiles)
+    if (navProto && typeof navProto.getBattery === 'function') {
+      const batProto =
+        typeof BatteryManager !== 'undefined' ? BatteryManager.prototype : Object.prototype;
+      const fakeBattery = Object.create(batProto);
+      const batFields = {
+        charging: true,
+        chargingTime: 0,
+        dischargingTime: Infinity,
+        level: 1,
+        onchargingchange: null,
+        onchargingtimechange: null,
+        ondischargingtimechange: null,
+        onlevelchange: null,
+      };
+      for (const [k, val] of Object.entries(batFields)) {
+        const g = { [k]() { return val; } }[k];
+        maskNative(g, 'get ' + k, 0);
+        Object.defineProperty(fakeBattery, k, { get: g, enumerable: true, configurable: true });
+      }
+      const noopAdd = { addEventListener() {} }.addEventListener;
+      const noopRem = { removeEventListener() {} }.removeEventListener;
+      maskNative(noopAdd, 'addEventListener', 2);
+      maskNative(noopRem, 'removeEventListener', 2);
+      Object.defineProperty(fakeBattery, 'addEventListener', { value: noopAdd, configurable: true });
+      Object.defineProperty(fakeBattery, 'removeEventListener', { value: noopRem, configurable: true });
+
+      const patchedGetBattery = {
+        async getBattery() {
+          if (navCtor && !(this instanceof navCtor)) throw new TypeError('Illegal invocation');
+          return fakeBattery;
+        },
+      }.getBattery;
+      maskNative(patchedGetBattery, 'getBattery', 0);
+      try {
+        Object.defineProperty(navProto, 'getBattery', {
+          value: patchedGetBattery,
+          configurable: true,
+          writable: true,
+        });
+      } catch {}
+    }
   })();`;
 }

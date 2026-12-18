@@ -1,20 +1,25 @@
 import React, { useState } from 'react';
-import { Database, FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import type { AccountStatus, SystemHealth, Tag } from '@shared/types';
+import { Bookmark, Database, FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import type { AccountStatus, BookmarkRecord, SystemHealth, Tag } from '@shared/types';
+import { CustomSelect } from './ui';
 
 interface Props {
   tags: Tag[];
   statuses: AccountStatus[];
+  bookmarks: BookmarkRecord[];
   health: SystemHealth | null;
   onRefresh: () => void;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
 }
 
-export function SettingsView({ tags, statuses, health, onRefresh, onNotify }: Props) {
+export function SettingsView({ tags, statuses, bookmarks, health, onRefresh, onNotify }: Props) {
   const [newTag, setNewTag] = useState('');
   const [newTagColor, setNewTagColor] = useState('#6366f1');
   const [newStatus, setNewStatus] = useState('');
   const [newStatusColor, setNewStatusColor] = useState('#10b981');
+  const [bmTitle, setBmTitle] = useState('');
+  const [bmUrl, setBmUrl] = useState('');
+  const [bmTagId, setBmTagId] = useState('');
 
   return (
     <div className="flex-1 overflow-auto p-6 space-y-6">
@@ -150,6 +155,97 @@ export function SettingsView({ tags, statuses, health, onRefresh, onNotify }: Pr
           </div>
         </section>
       </div>
+
+      {/* Bookmarks manager */}
+      <section className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800 space-y-4">
+        <div className="flex items-center gap-2">
+          <Bookmark className="w-4 h-4 text-indigo-400" />
+          <h2 className="text-sm font-semibold">Закладки браузера (автоматически добавляются в Chromium)</h2>
+        </div>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!bmTitle.trim() || !bmUrl.trim()) return;
+            try {
+              await window.antyApi.bookmarks.create(
+                bmTitle.trim(),
+                bmUrl.trim(),
+                bmTagId ? Number(bmTagId) : null
+              );
+              setBmTitle('');
+              setBmUrl('');
+              onNotify('Закладка добавлена');
+              onRefresh();
+            } catch (err: any) {
+              onNotify(err?.message || 'Ошибка добавления закладки', 'err');
+            }
+          }}
+          className="grid grid-cols-1 md:grid-cols-4 gap-2"
+        >
+          <input
+            value={bmTitle}
+            onChange={(e) => setBmTitle(e.target.value)}
+            placeholder="Название (напр. DeBank)"
+            className="px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm"
+          />
+          <input
+            value={bmUrl}
+            onChange={(e) => setBmUrl(e.target.value)}
+            placeholder="https://debank.com"
+            className="px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm font-mono"
+          />
+          <CustomSelect
+            value={bmTagId}
+            onChange={setBmTagId}
+            options={[
+              { value: '', label: 'Для всех профилей' },
+              ...tags.map((t) => ({ value: String(t.id), label: `Тег: ${t.name}`, color: t.color })),
+            ]}
+          />
+          <button
+            type="submit"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Добавить
+          </button>
+        </form>
+
+        <div className="flex flex-wrap gap-2">
+          {bookmarks.map((bm) => {
+            const tag = bm.tagId ? tags.find((t) => t.id === bm.tagId) : null;
+            return (
+              <span
+                key={bm.id}
+                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs bg-zinc-950 border border-zinc-800 text-zinc-200"
+              >
+                <span className="font-medium">{bm.title}</span>
+                <span className="text-zinc-500 font-mono">{bm.url}</span>
+                {tag && (
+                  <span
+                    className="px-1.5 py-0.5 rounded text-[10px]"
+                    style={{ backgroundColor: `${tag.color}25`, color: tag.color }}
+                  >
+                    {tag.name}
+                  </span>
+                )}
+                <button
+                  onClick={async () => {
+                    await window.antyApi.bookmarks.delete(bm.id);
+                    onRefresh();
+                  }}
+                  className="text-zinc-500 hover:text-red-400 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </span>
+            );
+          })}
+          {bookmarks.length === 0 && (
+            <span className="text-xs text-zinc-500">Закладок пока нет</span>
+          )}
+        </div>
+      </section>
 
       {/* System & Backups */}
       <section className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800 space-y-4">

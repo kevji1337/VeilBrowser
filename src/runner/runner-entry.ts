@@ -11,6 +11,8 @@ import { startLocalProxyTunnel, type LocalProxyTunnel, type UpstreamProxy } from
 import { launchChromiumProfile } from '../engines/patchright.adapter';
 import { launchCamoufoxProfile } from '../engines/camoufox.adapter';
 import { removeRunFile, writeRunFile } from './run-file';
+import { consumePendingCookies, saveCookiesSnapshot } from '../core/cookies';
+import { BookmarksRepo, syncChromeBookmarksFile } from '../core/bookmarks';
 import type { GeoInfo, ProfileLaunchOpts, RunMode } from '../shared/types';
 import type { StoredFingerprint } from '../core/fingerprint';
 
@@ -67,8 +69,19 @@ async function main(): Promise<void> {
   let context: BrowserContext | null = null;
   let controlServer: http.Server | null = null;
   let tabsTimer: NodeJS.Timeout | null = null;
+  let cookiesTimer: NodeJS.Timeout | null = null;
   let tabsFilePath: string | null = null;
   let shuttingDown = false;
+
+  const persistCookiesSnapshot = async () => {
+    if (!context) return;
+    try {
+      const all = await context.cookies();
+      saveCookiesSnapshot(cfg.profilesDir, profileId, all as any);
+    } catch {
+      // ignore if context is closing
+    }
+  };
 
   const persistOpenTabs = () => {
     if (!context || !tabsFilePath) return;
@@ -95,7 +108,12 @@ async function main(): Promise<void> {
       clearInterval(tabsTimer);
       tabsTimer = null;
     }
+    if (cookiesTimer) {
+      clearInterval(cookiesTimer);
+      cookiesTimer = null;
+    }
     persistOpenTabs();
+    await persistCookiesSnapshot();
 
     try {
       if (context) {
@@ -234,6 +252,13 @@ async function main(): Promise<void> {
       if (upstreamProxy) {
         tunnel = await startLocalProxyTunnel(upstreamProxy);
       }
+      // Merge global & tag-scoped bookmarks into Chrome's Default/Bookmarks
+      try {
+        const bmRepo = new BookmarksRepo(db);
+        syncChromeBookmarksFile(userDataDir, bmRepo.listForProfile(profileId));
+      } catch {
+        // non-fatal
+      }
       const extensionPaths = getExtensionPathsForProfile(db, profileId, cfg.extensionsDir);
       const res = await launchChromiumProfile({
         userDataDir,
@@ -261,8 +286,21 @@ async function main(): Promise<void> {
       context = res.context;
     }
 
-    // Periodically snapshot open tabs so manual window close (X) also preserves tabs
+    // Apply any cookies imported while the profile was stopped (works in both Chromium & Camoufox)
+    const pendingCookies = consumePendingCookies(cfg.profilesDir, profileId);
+    if (pendingCookies.length > 0 && context) {
+      try {
+        await context.addCookies(pendingCookies as any);
+      } catch (err) {
+        console.error(`[runner:${profileId}] failed to apply pending cookies:`, err);
+      }
+    }
+
+    // Periodically snapshot open tabs & cookies so manual window close (X) preserves both
     tabsTimer = setInterval(persistOpenTabs, 3000);
+    cookiesTimer = setInterval(() => {
+      persistCookiesSnapshot().catch(() => {});
+    }, 15000);
 
     const now = Date.now();
     db.prepare(

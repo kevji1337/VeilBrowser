@@ -290,6 +290,27 @@ export class ProfilesRepo {
       .run(JSON.stringify(geo), geo.country, Date.now(), id);
   }
 
+  clone(id: string): ProfileRecord {
+    const src = this.getById(id);
+    if (!src) throw new Error(`Профиль ${id} не найден`);
+    let cloneName = `${src.name} (Copy)`;
+    if (this.db.prepare('SELECT id FROM profiles WHERE name = ?').get(cloneName)) {
+      cloneName = `${src.name} (${crypto.randomBytes(2).toString('hex')})`;
+    }
+    return this.create({
+      name: cloneName,
+      engine: src.engine,
+      os: src.os,
+      accountStatusId: src.accountStatusId,
+      notes: src.notes,
+      proxyId: src.proxyId,
+      geoPolicy: src.geoPolicy,
+      tagIds: src.tags.map((t) => t.id),
+      extensionIds: src.extensionIds,
+      launchOpts: src.launchOpts,
+    });
+  }
+
   delete(id: string): void {
     const row = this.getRawRow(id);
     if (!row) return;

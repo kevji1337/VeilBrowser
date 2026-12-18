@@ -363,6 +363,13 @@ export class ProcessManager {
     await Promise.allSettled(rows.map((r) => this.stopProfile(r.id)));
   }
 
+  isProfileActive(profileId: string): boolean {
+    const row = this.db
+      .prepare('SELECT run_status FROM profiles WHERE id = ?')
+      .get(profileId) as { run_status: string } | undefined;
+    return row?.run_status === 'running' || row?.run_status === 'starting';
+  }
+
   readProfileLog(profileId: string, tailBytes = 16000): string {
     const cfg = getConfig(this.customDataDir);
     const logPath = path.join(cfg.logsDir, `${profileId}.log`);

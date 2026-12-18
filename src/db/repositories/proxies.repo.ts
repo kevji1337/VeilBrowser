@@ -111,6 +111,30 @@ export class ProxiesRepo {
     this.db.prepare('DELETE FROM proxies WHERE id = ?').run(id);
   }
 
+  updateChangeIpUrl(id: string, changeIpUrl: string | null): ProxyRecord {
+    this.db
+      .prepare('UPDATE proxies SET change_ip_url = ?, updated_at = ? WHERE id = ?')
+      .run(changeIpUrl?.trim() || null, Date.now(), id);
+    const updated = this.getById(id, false);
+    if (!updated) throw new Error(`Прокси ${id} не найден`);
+    return updated;
+  }
+
+  async rotateIp(id: string): Promise<ProxyRecord> {
+    const proxy = this.getById(id, false);
+    if (!proxy) throw new Error(`Прокси ${id} не найден`);
+    if (!proxy.changeIpUrl) {
+      throw new Error('У этого прокси не задана ссылка смены IP (change_ip_url)');
+    }
+    const res = await fetch(proxy.changeIpUrl, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) {
+      throw new Error(`Ссылка смены IP вернула HTTP ${res.status}`);
+    }
+    // Give mobile/rotating gateway a moment to switch exit IP before re-checking
+    await new Promise((r) => setTimeout(r, 2500));
+    return this.check(id);
+  }
+
   async check(id: string): Promise<ProxyRecord> {
     const proxy = this.getById(id, true);
     if (!proxy) throw new Error(`Прокси ${id} не найден`);

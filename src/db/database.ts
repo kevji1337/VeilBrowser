@@ -104,6 +104,14 @@ CREATE TABLE IF NOT EXISTS geo_cache (
   locale      TEXT,
   resolved_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS bookmarks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  title       TEXT NOT NULL,
+  url         TEXT NOT NULL,
+  tag_id      INTEGER REFERENCES tags(id) ON DELETE CASCADE,
+  created_at  INTEGER NOT NULL
+);
 `;
 
 const DEFAULT_STATUSES = [

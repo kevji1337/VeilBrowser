@@ -4,12 +4,14 @@ import {
   HardDrive,
   Layers,
   Puzzle,
+  Radio,
   RefreshCw,
   Settings,
   Square,
 } from 'lucide-react';
 import type {
   AccountStatus,
+  BookmarkRecord,
   ExtensionRecord,
   ProfileRecord,
   ProxyRecord,
@@ -20,8 +22,9 @@ import { ProfilesView } from './components/ProfilesView';
 import { ProxiesView } from './components/ProxiesView';
 import { ExtensionsView } from './components/ExtensionsView';
 import { SettingsView } from './components/SettingsView';
+import { SynchronizerView } from './components/SynchronizerView';
 
-type TabKey = 'profiles' | 'proxies' | 'extensions' | 'settings';
+type TabKey = 'profiles' | 'proxies' | 'extensions' | 'synchronizer' | 'settings';
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('profiles');
@@ -30,6 +33,7 @@ export default function App() {
   const [extensions, setExtensions] = useState<ExtensionRecord[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [statuses, setStatuses] = useState<AccountStatus[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -42,12 +46,13 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [pList, pxList, extList, tList, sList, h] = await Promise.all([
+      const [pList, pxList, extList, tList, sList, bmList, h] = await Promise.all([
         window.antyApi.profiles.list(),
         window.antyApi.proxies.list(),
         window.antyApi.extensions.list(),
         window.antyApi.tags.list(),
         window.antyApi.statuses.list(),
+        window.antyApi.bookmarks.list(),
         window.antyApi.system.health(),
       ]);
       setProfiles(pList);
@@ -55,6 +60,7 @@ export default function App() {
       setExtensions(extList);
       setTags(tList);
       setStatuses(sList);
+      setBookmarks(bmList);
       setHealth(h);
     } catch (err: any) {
       notify(err?.message || 'Ошибка загрузки данных', 'err');
@@ -71,7 +77,8 @@ export default function App() {
     { key: 'profiles', label: 'Профили', icon: <Layers className="w-4 h-4" />, badge: profiles.length },
     { key: 'proxies', label: 'Прокси', icon: <Globe className="w-4 h-4" />, badge: proxies.length },
     { key: 'extensions', label: 'Расширения', icon: <Puzzle className="w-4 h-4" />, badge: extensions.length },
-    { key: 'settings', label: 'Теги и система', icon: <Settings className="w-4 h-4" /> },
+    { key: 'synchronizer', label: 'Синхронизатор', icon: <Radio className="w-4 h-4" /> },
+    { key: 'settings', label: 'Закладки и система', icon: <Settings className="w-4 h-4" /> },
   ];
 
   const usedRamGb = health ? Math.max(0, health.totalRamGb - health.freeRamGb) : 0;
@@ -201,10 +208,14 @@ export default function App() {
         {tab === 'extensions' && (
           <ExtensionsView extensions={extensions} onRefresh={refreshAll} onNotify={notify} />
         )}
+        {tab === 'synchronizer' && (
+          <SynchronizerView profiles={profiles} onNotify={notify} />
+        )}
         {tab === 'settings' && (
           <SettingsView
             tags={tags}
             statuses={statuses}
+            bookmarks={bookmarks}
             health={health}
             onRefresh={refreshAll}
             onNotify={notify}
