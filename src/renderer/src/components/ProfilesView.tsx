@@ -566,10 +566,7 @@ export function ProfilesView({
                           </div>
                         </div>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-red-400/90">
-                          <span className="w-2 h-2 rounded-full bg-red-500" />
-                          Нет прокси (запуск заблокирован)
-                        </span>
+                        <span className="text-xs text-zinc-500">Без прокси (прямой IP)</span>
                       )}
                     </td>
 

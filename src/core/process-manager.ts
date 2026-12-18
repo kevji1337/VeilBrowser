@@ -192,27 +192,23 @@ export class ProcessManager {
       throw new Error(`Профиль "${profile.name}" уже запущен`);
     }
 
-    // Strict working-proxy gate: never launch a browser without a verified live proxy
-    if (!profile.proxy_id) {
-      throw new Error(
-        `Профиль "${profile.name}" не имеет прокси. Привяжи рабочую прокси — запуск без прокси заблокирован, чтобы не спалить реальный IP.`
-      );
-    }
-
-    const proxiesRepo = new ProxiesRepo(this.db, cfg.masterKeyPath);
-    const proxyRow = proxiesRepo.getById(profile.proxy_id, false);
-    if (!proxyRow) {
-      throw new Error(
-        `Привязанный прокси не найден. Выбери рабочую прокси в настройках профиля "${profile.name}".`
-      );
-    }
-    if (proxyRow.status !== 'ok') {
-      // Re-check live once before blocking in case proxy just came online
-      const checked = await proxiesRepo.check(proxyRow.id);
-      if (checked.status !== 'ok') {
+    // Strict proxy check ONLY when a proxy is assigned: never leak real IP if assigned proxy is dead
+    if (profile.proxy_id) {
+      const proxiesRepo = new ProxiesRepo(this.db, cfg.masterKeyPath);
+      const proxyRow = proxiesRepo.getById(profile.proxy_id, false);
+      if (!proxyRow) {
         throw new Error(
-          `Прокси ${proxyRow.host}:${proxyRow.port} недоступен. Запуск браузера заблокирован, чтобы не спалить реальный IP.`
+          `Привязанный прокси не найден. Выбери рабочую прокси или убери прокси в настройках профиля "${profile.name}".`
         );
+      }
+      if (proxyRow.status !== 'ok') {
+        // Re-check live once before blocking in case proxy just came online
+        const checked = await proxiesRepo.check(proxyRow.id);
+        if (checked.status !== 'ok') {
+          throw new Error(
+            `Прокси ${proxyRow.host}:${proxyRow.port} недоступен. Запуск браузера заблокирован, чтобы не спалить реальный IP.`
+          );
+        }
       }
     }
 

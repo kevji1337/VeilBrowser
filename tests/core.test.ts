@@ -225,16 +225,27 @@ test('Chromium stealth & worker scripts pass CreepJS hardening checks and compil
   assert.doesNotThrow(() => new Function(workerScript));
 });
 
-test('Strict working-proxy gate blocks launching a profile without a proxy', async () => {
+test('Dead assigned proxy blocks launch (while no-proxy profiles are allowed)', async () => {
   const dir = makeTempDir();
   const db = openDatabase(path.join(dir, 'anty.sqlite'));
+  const proxiesRepo = new ProxiesRepo(db, path.join(dir, '.master.key'));
   const profilesRepo = new ProfilesRepo(db, dir);
   const pm = new ProcessManager(db, dir);
 
-  const prof = profilesRepo.create({ name: 'NoProxyProf', engine: 'chromium', os: 'windows' });
+  const deadProxy = proxiesRepo.create({
+    protocol: 'http',
+    host: '127.0.0.1',
+    port: 1,
+  });
+  const prof = profilesRepo.create({
+    name: 'DeadProxyProf',
+    engine: 'chromium',
+    os: 'windows',
+    proxyId: deadProxy.id,
+  });
   await assert.rejects(
     () => pm.startProfile(prof.id),
-    /не имеет прокси|заблокирован/i
+    /недоступен|заблокирован/i
   );
 
   db.close();
